@@ -2,7 +2,7 @@
 
 Identity schema: GITHUB_ISSUE_V1
 Issue: #787
-Status: AUTHOR LANE — candidate for review/CI gates; delivery STOPS at PR+CI+evidence (NO self-merge per issue constraint — GPT Integrator merges)
+Status: MERGED / POST_MAIN_VERIFIED — PR #788, main `5bdc98c2ced41cdcfcc68b5df4275a2ec83bd4cc`, push CI `46287072025` SUCCESS; integrator closeout and claim reconciliation tracked on #787 (no new runtime authority).
 Risk: R2 (test-only; no source/runtime changes; monkeypatched injection only)
 Topology: CONTROL_PLANE_ONLY
 
