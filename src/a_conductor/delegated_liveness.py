@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,7 +73,15 @@ class HarvestCandidate:
 
 @dataclass(frozen=True, slots=True)
 class DelegatedLivenessResult:
-    """Read-only result of one deriver pass over an agent-bridge root."""
+    """Read-only result of one deriver pass over an agent-bridge root.
+
+    The ``__post_init__`` invariant ``len(harvest_candidates) <= census.unknown`` assumes the
+    census was produced by :func:`derive_agent_bridge_liveness`, which counts every packet it
+    enumerates exactly once in ``unknown``. A census from another producer (for example a
+    future runtime that populates ``running``/``terminal``) may legitimately hold candidates
+    that are not in ``unknown``; such a caller would need a different result type rather than
+    relying on this check.
+    """
 
     census: DelegatedExecutionCensus
     harvest_candidates: tuple[HarvestCandidate, ...]
@@ -130,18 +139,30 @@ def derive_agent_bridge_liveness(root: Path | None = None) -> DelegatedLivenessR
     ``root`` defaults to :func:`default_agent_bridge_root` (honours
     ``A_CONDUCTOR_AGENT_BRIDGE_ROOT``). Lanes without a ``tasks/`` directory are skipped
     silently. A missing root yields an empty result rather than raising.
+
+    Conservation is defined against the packet directories this pass enumerates: a packet
+    directory whose contents cannot be listed (``OSError`` from ``scandir``) or that vanishes
+    mid-scan is still counted once in ``unknown`` and yields no candidate. Nothing is inferred
+    about it.
+
+    Every level (lane, ``tasks``, packet) is admitted only through
+    :func:`_is_real_dir_no_reparse`, which rejects directories carrying a visible reparse
+    point tag (symlink, junction, other name-surrogate tags) so that a link does not make this
+    deriver enumerate outside ``root``. This is a check on the tag that ``os.stat`` reports at
+    the moment of inspection; it is not a guarantee against a directory being swapped between
+    the check and the subsequent ``scandir``.
     """
     base = default_agent_bridge_root() if root is None else Path(root)
     packet_count = 0
     candidates: list[HarvestCandidate] = []
     for lane_entry in _sorted_entries(base):
-        if not _is_dir_no_follow(lane_entry):
+        if not _is_real_dir_no_reparse(lane_entry.path):
             continue
         tasks_dir = Path(lane_entry.path) / "tasks"
-        if not tasks_dir.is_dir():
+        if not _is_real_dir_no_reparse(str(tasks_dir)):
             continue
         for packet_entry in _sorted_entries(tasks_dir):
-            if not _is_dir_no_follow(packet_entry):
+            if not _is_real_dir_no_reparse(packet_entry.path):
                 continue
             candidate = _classify_packet(lane_entry.name, Path(packet_entry.path))
             packet_count += 1
@@ -170,8 +191,18 @@ def _sorted_entries(directory: Path) -> list[os.DirEntry[str]]:
         return []
 
 
-def _is_dir_no_follow(entry: os.DirEntry[str]) -> bool:
+def _is_real_dir_no_reparse(path: str) -> bool:
+    """Return True only for a directory that carries no visible reparse-point tag.
+
+    ``os.stat(..., follow_symlinks=False)`` does not follow name-surrogate reparse points
+    (symlinks, junctions) but Windows may resolve other reparse-point kinds before returning,
+    so this rejects the tags it can see; it is not a claim about every reparse kind and not a
+    guarantee against a swap between this check and the next ``scandir``.
+    """
     try:
-        return entry.is_dir(follow_symlinks=False)
+        st = os.stat(path, follow_symlinks=False)
     except OSError:
         return False
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    return getattr(st, "st_reparse_tag", 0) == 0
