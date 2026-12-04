@@ -10,6 +10,7 @@ real-root test checks no-crash + conservation and skips if no real root exists.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -229,14 +230,20 @@ def test_candidate_list_has_no_duplicates_and_never_exceeds_packet_count(
 
 def test_result_rejects_duplicate_candidates_and_oversized_candidate_list() -> None:
     # (10) — the frozen result type enforces the invariant itself.
-    empty = DelegatedExecutionCensus(0, 0, 0, 0, 0, 0, 0, 1)
+    empty = DelegatedExecutionCensus(
+        starting=0, running=0, waiting=0, stalled=0,
+        terminal_unharvested=0, interrupted=0, terminal=0, unknown=1,
+    )
     dup = HarvestCandidate("glm", "x", "RESULT_CANDIDATE_PRESENT", ("result.md",))
     with pytest.raises(ValueError, match="duplicate"):
         DelegatedLivenessResult(census=empty, harvest_candidates=(dup, dup))
-    two = DelegatedExecutionCensus(0, 0, 0, 0, 0, 0, 0, 1)
+    one_packet = DelegatedExecutionCensus(
+        starting=0, running=0, waiting=0, stalled=0,
+        terminal_unharvested=0, interrupted=0, terminal=0, unknown=1,
+    )
     with pytest.raises(ValueError, match="exceed"):
         DelegatedLivenessResult(
-            census=two,
+            census=one_packet,
             harvest_candidates=(
                 dup,
                 HarvestCandidate("gpt", "y", "RESULT_WITHOUT_PACKET", ("final-result.md",)),
@@ -249,7 +256,12 @@ def test_census_type_is_imported_not_subclassed_or_monkeypatched() -> None:
     import a_conductor.delegated_liveness as dl
 
     assert dl.DelegatedExecutionCensus is DelegatedExecutionCensus
-    assert type(dl.DelegatedExecutionCensus(0, 0, 0, 0, 0, 0, 0, 0)) is DelegatedExecutionCensus
+    assert type(
+        dl.DelegatedExecutionCensus(
+            starting=0, running=0, waiting=0, stalled=0,
+            terminal_unharvested=0, interrupted=0, terminal=0, unknown=0,
+        )
+    ) is DelegatedExecutionCensus
     assert not hasattr(dl, "GoalGuardAction")
     assert not hasattr(dl, "GoalIdleGuardVerdict")
     assert not hasattr(dl, "classify_goal_idle")
@@ -283,3 +295,134 @@ def test_missing_root_yields_empty_result(tmp_path: Path) -> None:
     result = derive_agent_bridge_liveness(root=tmp_path / "does-not-exist")
     _assert_only_unknown(result.census, 0)
     assert result.harvest_candidates == ()
+
+
+# ---------------------------------------------------------------------------
+# Reparse-point (symlink / junction) rejection at lane, tasks, and packet levels.
+# The target sits OUTSIDE the fixture root and contains a result.md, so a leak is
+# observable as a non-empty census or a candidate.
+# ---------------------------------------------------------------------------
+
+_OUTSIDE_PACKET = "pkg_out"
+
+
+def _outside_tree(tmp_path: Path) -> Path:
+    outside = tmp_path / "outside"
+    packet = outside / "tasks" / _OUTSIDE_PACKET
+    packet.mkdir(parents=True)
+    (packet / "result.md").write_text("x\n", encoding="utf-8")
+    return outside
+
+
+def _make_symlink(link: Path, target: Path) -> bool:
+    try:
+        os.symlink(str(target), str(link), target_is_directory=True)
+    except (OSError, NotImplementedError, AttributeError):
+        return False
+    return os.path.lexists(link)
+
+
+def _make_junction(link: Path, target: Path) -> bool:
+    try:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    except (ImportError, OSError, AttributeError):
+        return False
+    return os.path.lexists(link)
+
+
+def _link_levels(root: Path, link_name: str) -> list[tuple[str, Path, Path]]:
+    """Return (level, link_path, target) for the three places a link may sit."""
+    outside = _outside_tree(root.parent)
+    target_tasks = outside / "tasks"
+    target_packet = target_tasks / _OUTSIDE_PACKET
+    return [
+        ("lane", root / link_name, outside),
+        ("tasks", root / f"{link_name}-tasks" / "tasks", target_tasks),
+        ("packet", root / f"{link_name}-packet" / "tasks" / "p", target_packet),
+    ]
+
+
+def _assert_no_leak(result: DelegatedLivenessResult) -> None:
+    _assert_only_unknown(result.census, 0)
+    assert result.harvest_candidates == ()
+    assert all(c.packet_name != _OUTSIDE_PACKET for c in result.harvest_candidates)
+
+
+@pytest.mark.parametrize("level", ["lane", "tasks", "packet"])
+def test_symlink_outside_root_is_not_enumerated(tmp_path: Path, level: str) -> None:
+    # Fix round 1 (QA SHA FAIL): a symlink at any level must not make the deriver read
+    # outside the fixture root.
+    root = tmp_path / "root"
+    root.mkdir()
+    cases = {(lvl): (link, target) for lvl, link, target in _link_levels(root, "sym")}
+    link, target = cases[level]
+    if level == "packet":
+        (root / "sym-packet" / "tasks").mkdir(parents=True)
+    else:
+        link.parent.mkdir(parents=True, exist_ok=True)
+    if not _make_symlink(link, target):
+        pytest.skip("symlink setup failed: not confirmed on this platform")
+    result = derive_agent_bridge_liveness(root=root)
+    _assert_no_leak(result)
+
+
+@pytest.mark.parametrize("level", ["lane", "tasks", "packet"])
+def test_junction_outside_root_is_not_enumerated(tmp_path: Path, level: str) -> None:
+    # Fix round 1 (QA SHA FAIL): on Windows + Python 3.11 a junction is NOT a symlink
+    # (S_ISLNK is False) and DirEntry.is_dir(follow_symlinks=False) returns True, so the
+    # deriver must consult st_reparse_tag. Target is outside the root and has result.md.
+    root = tmp_path / "root"
+    root.mkdir()
+    cases = {(lvl): (link, target) for lvl, link, target in _link_levels(root, "jnc")}
+    link, target = cases[level]
+    if level == "packet":
+        (root / "jnc-packet" / "tasks").mkdir(parents=True)
+    else:
+        link.parent.mkdir(parents=True, exist_ok=True)
+    if not _make_junction(link, target):
+        pytest.skip("junction setup failed: not confirmed on Windows")
+    result = derive_agent_bridge_liveness(root=root)
+    _assert_no_leak(result)
+
+
+def test_junction_lane_alias_does_not_double_count(tmp_path: Path) -> None:
+    # A junction at the lane level that points to a REAL lane directory inside the root
+    # must not make packets appear twice (alias + real).
+    root = tmp_path / "root"
+    root.mkdir()
+    real_lane = root / "glmreal"
+    (real_lane / "tasks" / "p1").mkdir(parents=True)
+    (real_lane / "tasks" / "p1" / "result.md").write_text("x\n", encoding="utf-8")
+    alias = root / "glm"
+    if not _make_junction(alias, real_lane):
+        pytest.skip("junction setup failed: not confirmed on Windows")
+    result = derive_agent_bridge_liveness(root=root)
+    _assert_only_unknown(result.census, 1)
+    assert [(c.lane, c.packet_name) for c in result.harvest_candidates] == [("glmreal", "p1")]
+
+
+def test_unreadable_packet_dir_is_counted_once_without_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Architect decision (a): a packet directory that cannot be listed is still counted once
+    # in unknown, yields no candidate, and nothing is inferred about it. Conservation is
+    # against the packet dirs enumerated in this pass.
+    _packet(tmp_path, "glm", "good", TASK_FILENAME, "result.md")
+    bad = tmp_path / "glm" / "tasks" / "bad"
+    bad.mkdir()
+    original_scandir = os.scandir
+    denied = os.path.normcase(str(bad))
+
+    def fake_scandir(path="."):
+        # Inject an OSError for exactly one packet directory; everything else is the real
+        # scandir. This simulates a permission-denied / vanished packet mid-scan.
+        if os.path.normcase(str(path)) == denied:
+            raise PermissionError(13, "Permission denied")
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", fake_scandir)
+    result = derive_agent_bridge_liveness(root=tmp_path)
+    _assert_only_unknown(result.census, 2)
+    assert [c.packet_name for c in result.harvest_candidates] == ["good"]
