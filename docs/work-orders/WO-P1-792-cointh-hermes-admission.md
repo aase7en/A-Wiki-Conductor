@@ -1,7 +1,8 @@
 # WO-P1-792 — CoinTH GLM-5.4 execution-first and Hermes admission
 
 Identity schema: GITHUB_ISSUE_V1
-Issue: #792; parent #791 RP-3, #790/#771 WP-A/J; policy history #564.
+Issue: #792
+Parent: #791 RP-3, #790/#771 WP-A/J; policy history #564.
 Status: BOOTSTRAP_ONLY / CLAIM_PENDING / PROPOSED — NOT A RUNTIME OR MUTATION GRANT
 Risk: R3; topology CONTROL_PLANE_ONLY (separate CROSS_REPO admission for substrate/vendor changes).
 Base: 411dab8a716bfae1909c6098e9ffc1ede31b8fed.
