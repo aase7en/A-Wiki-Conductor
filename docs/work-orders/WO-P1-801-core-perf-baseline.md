@@ -17,13 +17,17 @@ Parent #790 (Master Goal V2 roadmap amendment) and operator checkpoint #771. Pha
 - Forbidden: `src/a_conductor/`, `web/`, runtime or provider configuration, `AGENTS.md`, `COLLAB.md`, `CURRENT-WORK.md`, `handoff.md`, any A-Wiki path.
 - Result/evidence destination: #801, this WO, and the ignored `runs/WO-P1-801/` surface.
 
-## Method (binding)
+## Method (binding; amended 2026-12-07 before implementation)
 
-1. Launch `a_conductor.web_api` as a subprocess with a temporary database (`--database <temp file>`), a loopback host and a free port. Record startup time from process start to the first successful `/api/v1/snapshot` response.
-2. Sample per-process RSS and CPU at idle and under a fixed request/tick workload (fixed request count and concurrency, stated in the script). Use the standard library plus `ps`; record `unavailable` where a platform cannot sample.
-3. Record the P50 and P95 latency of `/api/v1/snapshot` and `/api/v1/monitor/snapshot` under that workload.
-4. Write JSON to `runs/WO-P1-801/baseline/<timestamp>-<commit>/` with machine context, commit, sample counts and the method parameters.
-5. Throughput metrics come from existing `runs/` records and issue threads (plan section 9.2); they are not measured here.
+**Constraint found at bootstrap.** `/api/v1/snapshot` and `/api/v1/monitor/snapshot` sit behind the SF-WEB-1 exact-loopback bearer boundary (`src/a_conductor/web_api_auth.py`). The bearer token is generated in-process when the feed starts and is never handed to another process by design. A loopback probe of a freshly launched `a_conductor.web_api` returned `401 MONITOR_FORBIDDEN` (gate `TOKEN`). An external benchmark client therefore cannot call these endpoints, and adding any token handoff would change a deliberate security boundary, which this work order forbids.
+
+1. **Hosted instance.** The benchmark process builds the application exactly as `a_conductor.web_api.main` wires it — `create_app(database_provider(<temp file>), WebApiConfig(port=…))` on a bound loopback socket with uvicorn in a background thread — and reads the token in-process through `app.state.feed.token`, the same pattern as `tests/test_web_api.py` and the desktop shell. The token never leaves the process and is never written to any output.
+2. **Startup time.** From the `create_app` call to the first successful authenticated `/api/v1/snapshot` response.
+3. **Memory and CPU.** Sample this hosting process with the standard library plus `ps` at idle and under a fixed request workload (fixed request count and concurrency, stated in the script). Record the harness-only RSS before the application is created, so the application's share is the difference. Record `unavailable` where a platform cannot sample.
+4. **Latency.** P50 and P95 of `/api/v1/snapshot` and `/api/v1/monitor/snapshot` over real loopback HTTP under that workload.
+5. **Cold start of the real entry point (secondary).** Launch `python -m a_conductor.web_api web --database <temp file> --port <free>` as a subprocess and record the time to its first HTTP response and that process's idle RSS. This needs no token and gives the true separate-process numbers.
+6. Write JSON to `runs/WO-P1-801/baseline/<timestamp>-<commit>/` with machine context, commit, sample counts and the method parameters.
+7. Throughput metrics come from existing `runs/` records and issue threads (plan section 9.2); they are not measured here.
 
 ## Verification and gates
 
