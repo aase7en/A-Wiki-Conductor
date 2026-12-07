@@ -69,6 +69,82 @@ RECOVER -> RECONCILE -> HARVEST before any new dispatch
 Only after that loop completes may new dispatch happen, through the normal
 A-FastTask pipeline fill under the same authorities.
 
+## Admitted work-package pattern (one long multi-phase native Goal)
+
+The preferred admitted work package is **one long multi-phase native
+Goal**: activated once with an explicit objective that lists its phases
+and its exact file packet, and kept in the same session until it is
+genuinely complete or a frozen stop gate appears. Repeated micro-dispatch
+— one `/goal` per micro-step, per phase, per file, or per re-read — is
+not the preferred pattern: it multiplies activation overhead, receipt
+churn, and auto-continuation turns without adding safety, and must not be
+used when a single multi-phase Goal covers the same admitted scope under
+the same authorities. This pattern governs how the supervisor's own
+admitted work package is activated; lane fanout/refill and the WIP budget
+below are unchanged.
+
+- **No per-micro-step approval.** Once the objective and file packet are
+  admitted — explicit overlay invocation, accepted bases loaded, isolated
+  worktree and candidate files named — phase-to-phase transitions need no
+  new human confirmation. The only confirmations are the existing risk
+  and human gates: `HUMAN_ACTION_REQUIRED`, `HUMAN_DECISION_REQUIRED`,
+  `AUTHORIZATION_REQUIRED`, `SAFETY_BLOCK`, and `TRUE_NO_SAFE_NEXT_ACTION`.
+- **Same-session checkpoint/progress.** At every phase boundary, record
+  in the existing `A_NIGHTSHIFT` receipt the completed phase, its
+  evidence reference, and the next admitted phase. This is a progress
+  projection over existing evidence — not a new state store, scheduler,
+  or claim system.
+- **No new authority.** The Goal pattern grants no task, claim, cleanup,
+  provider, review, merge, or acceptance authority. The inherited budget
+  is unchanged: max 3 mutable + 1 independent review lanes,
+  `1 MUTABLE HOTSPOT = 1 MUTATION OWNER`, one writer per candidate file.
+- **Evidence before the next phase; no idle spin.** A phase is complete
+  only when its effects are read back from the actual files; only then
+  is the next admitted phase entered, directly, in the same session — no
+  status-only reply, no re-activation, no manufactured busywork.
+
+## Scoped autonomy inside an admitted isolated worktree
+
+When a Goal is admitted with an explicit file packet — exact candidate
+paths (and blob ids when given) inside one isolated worktree — the
+supervisor/worker runs with **scoped autonomy**, not global machine
+access:
+
+- **Allowed work** is the packet: read, edit, and write the named
+  candidate files and the named evidence artifact inside that worktree,
+  using the tools the harness already prebound for the session.
+- **Not allowed** is everything outside it: other paths or directories,
+  production config, timers/schedulers/cron, commits or pushes unless
+  asked, and any shell/network/MCP/delegation/recall the packet forbids.
+- **No unnecessary confirmation.** Inside the packet, proceed phase to
+  phase without asking; the risk and human gates are the only
+  confirmations.
+- **No directory exploration.** When the packet names exact files, read
+  them directly; do not list or search directories to "discover"
+  context. Only a packet that names no exact path permits a bounded
+  lookup, and only to resolve the named files.
+- **Wake and wait.** Only the existing event-driven wake and the bounded
+  foreground wait under "No-model-spin blocking wait" carry the Goal
+  forward. Never install a scheduler, cron, timer, or detached watcher.
+
+## Status pins (2026-12-07)
+
+- **Issue #549 auto-refill is not deployed.** PR550 was closed unmerged
+  and the work is deferred to #551. Never assert or rely on auto-refill
+  being live; `AUTO_REFILL_REQUIRED` stays a pass-through
+  (`FROM_A_FASTER`) or `UNKNOWN` until the accepted base actually exposes
+  it.
+- **GPT watchdog: paused/failed; no 24h proof.** No 24h continuous-run
+  evidence exists. Never claim a 24h canary or unattended endurance that
+  a real run has not evidenced.
+- **GLM-5.4 MAX route (non-binding).** For the #792 A0 candidate-edit
+  work package only, the operator authorized a GLM-5.4 MAX (effort max)
+  execution-first route. That is a per-session user authorization, not a
+  binding provider policy expansion: the GLM-5.3 MAX role under "Model
+  roles" and every existing 5.3/other provider gate are preserved
+  unchanged, and this overlay must not treat 5.4 as a generally admitted
+  heavy lane.
+
 ## Global WIP
 
 The inherited A-Faster global budget is unchanged and never multiplied by
@@ -412,6 +488,53 @@ Issue #215 remains automatic NEXT_READY continuation authority. This overlay
 does not create a second scheduler, roadmap owner, task store, claim/lease
 system, review authority, or completion authority.
 
+## Native Goal completion handling (goal_report)
+
+Three different events must never be collapsed into one:
+
+- **Process/turn exit** — `TURN_COMPLETED`, a tool call returning, a child
+  process exiting — is not Goal completion. The turn-boundary semantics
+  above still apply: `TURN_COMPLETED` alone is never completion or
+  cleanup authority.
+- **Native Goal completion** is the harness accepting a `goal_report`. It
+  is not accepted-work-order completion: review, acceptance, merge, and
+  cleanup eligibility stay with the existing authorities and gates.
+- **Accepted WO** is the accepted authority's decision. A native
+  `goal_report` never substitutes for it.
+
+Rules:
+
+- **Evidence before next dispatch, and before the report.** Claim a phase
+  complete only after re-reading the actual changed portions. Submit
+  `goal_report` only after the final re-read; the report describes
+  effects that are already on disk, never intended edits.
+- **Harvest before complete.** Any `TERMINAL_UNHARVESTED` child or result
+  blocks `goal_report` until harvested and verified; a report over an
+  unharvested terminal is false.
+- **Report schema.** `goal_report` carries one `status`
+  (`complete|blocked`) and one `reason` whose hard schema limit is 2000
+  characters; a longer reason is a schema failure and the report is
+  rejected. This overlay tightens that to **reason <= 700 characters**
+  and puts the detailed evidence in an evidence artifact
+  (`review-evidence.md` in the admitted worktree, or the existing durable
+  task authority), referenced from the reason.
+- **Schema failure with completed effects.** If `goal_report` fails on
+  schema/validation after the edits were already applied, do **not**
+  replay the edits. The same session reconciles against its own exact
+  effects — re-read the changed portions, confirm they are present,
+  repair only a genuine defect — then resubmits a compliant report. A
+  later session that finds a Goal whose effects exist but whose report
+  failed reconciles against that exact session's evidence (receipt and
+  evidence artifact) before doing anything; it never re-applies edits
+  blindly and never rematerializes the work.
+- **Permission denied is a typed scope blocker.** A `permission denied`
+  tool result is recorded as `SCOPE_BLOCKER=PERMISSION_DENIED` with the
+  exact tool and path. No bypass: no alternate path, shell, symlink,
+  renamed copy, or elevated retry. Continue only independent READY work
+  inside the admitted scope; if none remains, the blocker is the stop
+  gate `AUTHORIZATION_REQUIRED` and the Goal is reported blocked with the
+  typed blocker, never worked around.
+
 ## Ephemeral per-run supervisor contract
 
 Each activation creates exactly one collision-safe per-run supervisor
@@ -423,9 +546,13 @@ Windows uses `%TEMP%`/`%TMP%`; the canonical cross-platform rules live in
 1. materialize an ephemeral per-run copy of that canonical template, which
    is the canonical tracked source, substituting exact recovered run
    facts/paths per its substitution rules;
-2. emit a compact `/goal` pointer that tells the Codex supervisor to read
-   that exact ephemeral contract path and operate it verbatim — the pointer
-   carries the path, not a copy of the contract, and never secrets;
+2. emit one compact `/goal` pointer per activation that tells the Codex
+   supervisor to read that exact ephemeral contract path and operate it
+   verbatim — the pointer carries the path, not a copy of the contract,
+   and never secrets. The pointer activates the one long multi-phase
+   Goal for the run; it is not re-emitted per micro-step (re-entry after
+   a turn boundary or session loss follows the turn-receipt and
+   `CONTRACT_ABSENT` rules above);
 3. record the exact ephemeral path (plus run id, selected supervisor
    profile, and stop state) in an A_NIGHTSHIFT receipt.
 
@@ -473,7 +600,10 @@ absence predicate under "External liveness and WAITING_EXTERNAL";
 `INTEGRATOR_ACTION_REQUIRED` is not itself a stop gate: classify the
 integrator route first per "Integrator handoff classification" — an
 integrator requirement with an available or unknown route is not
-automatically terminal. On
+automatically terminal. A typed scope blocker
+(`SCOPE_BLOCKER=PERMISSION_DENIED`) stops only as
+`AUTHORIZATION_REQUIRED` and only after every independent READY action
+inside the admitted scope is exhausted; it is never bypassed. On
 any stop, checkpoint durable state, publish a truthful lifecycle pulse,
 clean up per the cleanup rules when eligible, and record the stop gate in
 the `A_NIGHTSHIFT` receipt. Any other overnight pause is a WAITING state,
@@ -488,12 +618,14 @@ position, harvested/unharvested counts, quota freshness, stop gate (or
 `NONE`), cleanup state, and the exact next safe action — plus the active
 external-liveness classification when a dependency is non-terminal
 (`NIGHTSHIFT_STATE=WAITING_EXTERNAL` with `GOAL_TERMINAL=NO`,
-`CLEANUP_ALLOWED=NO`). When the accepted
-base exposes them, the receipt also carries the A-Faster utilization
-markers compactly and verbatim — `A_FASTER_ACTIVE` (implied `YES` after
-base activation succeeds), `FANOUT_TARGET`, `UNUSED_SAFE_CAPACITY`,
-`A_FASTER_UNDERUTILIZED`, `AUTO_REFILL_REQUIRED` — passed through from
-A-Faster, never recomputed by this overlay.
+`CLEANUP_ALLOWED=NO`). For a multi-phase Goal the receipt also carries
+the phase progress — completed phase, evidence reference, and next
+admitted phase. When the accepted base exposes them, the receipt also
+carries the A-Faster utilization markers compactly and verbatim —
+`A_FASTER_ACTIVE` (implied `YES` after base activation succeeds),
+`FANOUT_TARGET`, `UNUSED_SAFE_CAPACITY`, `A_FASTER_UNDERUTILIZED`,
+`AUTO_REFILL_REQUIRED` — passed through from A-Faster, never recomputed
+by this overlay.
 
 A-NightShift ends where its bases end: after routing/binding and overnight
 continuation state is durably checkpointed.
