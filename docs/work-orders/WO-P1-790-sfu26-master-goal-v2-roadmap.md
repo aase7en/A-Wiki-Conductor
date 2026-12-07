@@ -2,7 +2,7 @@
 
 Identity schema: GITHUB_ISSUE_V1
 Issue: #790
-Status: BOOTSTRAP_ONLY / CLAIM_PENDING — no roadmap or product mutation authority
+Status: V2_SECTION_DRAFTED / CLAIMED_UNDER_BOOTSTRAP_EXCEPTION — integrator review + exact-head CI pending
 Risk: R0 planning documentation only; escalate to R2/R3 if binding authority, security or acceptance policy changes
 Topology: CONTROL_PLANE_ONLY
 
@@ -35,3 +35,4 @@ Append a V2 section to the existing roadmap, preserving cards 00–21 and their 
 - Both SundayMCP devices verified responsive; dirty local main checkouts protected. Kilo 7.8.32 with GLM-5.3 and Flash enumerated; actual current inference blocked by absent approved quota credential binding. No paid fallback, new tunnel, or secret in evidence.
 - Mac stale A-Wiki checkout lacks current claims reader; Windows stale reader found no exact #790/#787 claim. Re-pin accepted canonical writer and strict reader before any real work; no stale-cache inference.
 - Replay safety: initial WO creation only, exact remote branch/blob inspection before retry. Next safe action: verify bootstrap diff, reconcile #789 post-main and canonical claim route; then acquire claim and amend roadmap. No product dispatch yet.
+- 2026-12-07: lane M3 appended roadmap section `## 15. Master Goal V2 Amendment (Planning, 2026-12-07)` on branch `docs/wo790-master-goal-v2` over re-pinned main `8f5e3a8daf27987ec3d45de6f13737ba6c349925` (append-only, existing content untouched): WP-A..WP-L crosswalk (every V2 remainder NOT_ADMITTED), waves 0-5, provider-exit priority, T01-T32 (all NOT_PROVEN), dated dependency/readiness gates, the mandatory iPhone goal (BLOCKED), resource/cost and continuity evidence, and open owner decisions O1..O13. PROPOSED / NON-BINDING: no claim, scope, merge, release or acceptance authority granted and no product feature marked accepted. Executable auto-refill (#549) is recorded as not deployed. Next safe action: integrator review of the exact head, then exact-head CI before any merge consideration.
