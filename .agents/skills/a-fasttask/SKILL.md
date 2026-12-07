@@ -36,7 +36,7 @@ task, claim, provider, review, merge, completion, or memory authority.
   recovery, risk classification, core-surface readiness discovery, and a
   claimed non-overlapping lane before mutable work starts.
 - Safe parallel-lane fill or recycle: choosing work for a free WIP lane within
-  the existing `3 mutable + 1 read-only review` limit.
+  the existing WIP budget (`PROJECT-GRAPH.yaml` `rules.default_wip`).
 - Cross-executor continuation or takeover of a stalled/lane-lost session.
 - Explicit closeout of a temporary lane/worktree at end of lane.
 
@@ -70,7 +70,13 @@ task, claim, provider, review, merge, completion, or memory authority.
    rules, and reconcile side effects/replay safety before any takeover of an
    ambiguous state. A fresh chat/session never means a fresh task. This is
    recovery/harvest routing only — A-FastTask creates no new
-   execution store or lifecycle state.
+   execution store or lifecycle state. A process exit, a native goal
+   completion report and an accepted work order are three different states:
+   harvest the lane's evidence file and reconcile the exact session and
+   working tree before any redispatch
+   (`docs/agent-collab/FAST_EXECUTION_PROTOCOL.md` section 3); a report or
+   transport failure after completed edits is `RECOVERY_REQUIRED`, never a
+   replay of the edits.
 2. BOOTSTRAP — for a substantial project/engineering session, attempt the
    lightweight READ-ONLY core-surface discovery defined by
    `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md`: RDC exact device/runtime,
@@ -83,18 +89,11 @@ task, claim, provider, review, merge, completion, or memory authority.
    context mismatch fails closed as `CONTEXT_DRIFT`, blocks only that lane,
    and is reconciled before resume. Bound never implies mutation authority.
    Topology (`CONTROL_PLANE_ONLY` / `EXECUTION_SUBSTRATE_ONLY` /
-   `CROSS_REPO`) is defined only in
-   `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md`; projected here
-   without redefining: a `CROSS_REPO` freeze pins one exact-SHA
-   compatibility set `{AUTHORITY_REPO@SHA_AUTH, EXECUTION_REPO@SHA_EXEC}`
-   and any member head drift invalidates the set until re-pin and focused
-   review of the affected delta; WIP stays one global budget across set
-   members; and CROSS_REPO evidence/results fold to the AUTHORITY_REPO.
-   Windows process routing follows the durable no-console rule from the
-   same home: exact installed executable invoked directly; hidden
-   PowerShell only when unavoidable; background children launched with
-   `CREATE_NO_WINDOW`/`windowsHide`; exact-PID-only termination with
-   verified command identity; never change global shell settings.
+   `CROSS_REPO`), the exact-SHA compatibility-set freeze and its
+   AUTHORITY_REPO fold, the global WIP accounting across set members, and
+   the durable Windows no-console process routing rule are defined only in
+   `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` (section 1); apply that
+   home by reference instead of restating it here.
 3. CLASSIFY — classify R0/R1/R2/R3 per
    `docs/agent-collab/FAST_EXECUTION_PROTOCOL.md`; inventory candidate
    executors per `docs/agent-collab/CAPABILITY_MATRIX.md` and
@@ -122,26 +121,15 @@ task, claim, provider, review, merge, completion, or memory authority.
    no model identity grants authority. A separate qualified reviewer is still
    required wherever policy requires independent review.
 
-   The existing deterministic pre-dispatch guard owns CoinTH request
-   mechanics and classification; use
-   `docs/runbooks/cointh-glm-quota.md` for request/secret mechanics and the
-   current operator interpretation in Issue #564 for quota-state semantics.
-   Until the runbook owner reconciles it, Issue #564's correction supersedes
-   only the runbook's legacy stale-window and upstream-READY clauses. Resolve
-   credentials only through the approved secret source,
-   send them only as `x-api-key`, and never print or persist them. Make one
-   fresh quota GET immediately before each actual material GLM invocation.
-   The guard result is proxy/account evidence, not model selection or route
-   authorization. A complete valid positive tuple is `AVAILABLE` even when
-   `window_source=stale`; a valid zero balance is `EXHAUSTED`; malformed,
-   inconsistent, expired, transport/TLS, credential or non-200 results are
-   `UNKNOWN`. Do not add a separate upstream smoke probe before useful work;
-   the useful real request tests the exact route. Only explicit provider
-   throttle/reset evidence blocks that provider/model route until reset; do
-   not repeat quota/root-cause probes before reset absent material evidence.
-   HTTP 401/403 is auth/entitlement evidence, not quota exhaustion. Unknown or
-   exhausted GLM blocks only that route; continue independently eligible work.
-   A quota GET's observed token-counter behavior is not a billing guarantee.
+   CoinTH request/secret mechanics and quota-state semantics are defined
+   once in `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` section 2A and
+   `docs/runbooks/cointh-glm-quota.md`; apply them by reference instead of
+   restating them here. Until the runbook owner reconciles it, Issue #564's
+   correction supersedes only the runbook's legacy stale-window and
+   upstream-READY clauses. Do not repeat quota/root-cause probes before reset
+   absent material evidence. Unknown or exhausted GLM blocks only that route;
+   continue independently eligible work. A quota GET's observed token-counter
+   behavior is not a billing guarantee.
 
    A-Audit results must reproduce the exact topology and repository bindings
    from deterministic task/claim/Git authorities. For `CONTROL_PLANE_ONLY`,
@@ -167,20 +155,15 @@ task, claim, provider, review, merge, completion, or memory authority.
    verified surface remain available subject to their own gates.
 4. PIPELINE FILL — decompose independent READY work, then use the existing
    claim/lease + execution authorities to dispatch every eligible bounded GLM
-   lane up to the current WIP/provider-capacity limits. Sol also assigns
-   non-overlapping lane roles: implementation where claimed, GLM
-   task-packet/dispatch assistance, deterministic verification, adversarial
-   read-only review, and recovery/reserve. Lanes may help prepare or operate
-   an accepted Kilo/Claude GLM route only within explicit scope and provider
-   authority. Transitional Serena use, if any, is private per lane/worktree
-   and optional. Prefer dispatch-first / harvest-later: Sol must not
-   serialize independent work merely to wait for an earlier GLM report. GLM
-   outputs should be challenged by an independent read-only lane when
-   available; under default WIP only one such review lane runs at a time
-   while other lanes remain standby or work inside already-owned lanes. Sol
-   reconciles all findings and remains final acceptance authority.
-   Harness-native helpers such as `/goal`, `/plan`, `/init`, and equivalents are
-   conveniences only. Optimize accepted throughput while obeying quota, cost,
+   lane up to the current WIP/provider-capacity limits. Lane roles, the
+   limits on lanes operating an accepted Kilo/Claude GLM route, independent
+   read-only challenge of GLM output, the dispatch-first / harvest-later rule
+   and the status of harness-native helpers (`/goal`, `/plan`, `/init`) are
+   defined in `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` (lane
+   execution rule; dispatch-first / harvest-later); apply them by reference.
+   Transitional Serena use, if any, is private per lane/worktree and
+   optional. Sol reconciles all findings and remains final acceptance
+   authority. Optimize accepted throughput while obeying quota, cost,
    WIP, scope, claims, and `1 MUTABLE HOTSPOT = 1 MUTATION OWNER`.
 5. BRANCH — choose the one existing workflow that fits (normal fast path, R3
    high-risk path, continuation, takeover, or closeout) and read only the
@@ -209,6 +192,17 @@ task, claim, provider, review, merge, completion, or memory authority.
    continue immediately under the chosen existing workflow. Stop only for a
    real blocker/approval gate/terminal state, or when the route hands work to
    a different executor that must run on another execution surface.
+   One admitted multi-phase Goal (Conductor lane packet): when the task
+   packet is one long native Goal with exact EDIT/READ paths, a
+   `NOT_IN_PACKET` list, ordered phases and per-phase checkpoints, the whole
+   admitted lane is the safe next step — no re-routing, path re-binding or
+   per-step/per-phase approval; checkpoint in-session at each phase
+   boundary. A denied read of a listed path is a typed `PERMISSION_DENIED`
+   scope blocker: record it, never reroute, retry or widen it, and continue
+   independent ready work. Admission and completion semantics are defined in
+   `docs/agent-collab/FAST_EXECUTION_PROTOCOL.md` section 3; this skill adds
+   no rule and no authority, and a phase handed to a different executor or
+   execution surface still ends this routing decision at that boundary.
 
 ## Authority floor
 

@@ -131,6 +131,18 @@ RECOVER SSoT + ACTUAL RUNTIME/GIT
 -> CLEANUP + SSoT CLOSEOUT
 ```
 
+### One admitted multi-phase Goal (default bounded-lane shape)
+
+A bounded lane is normally admitted as one long multi-phase native Goal rather than a series of micro-dispatches. The admitting packet is the tier's task contract: exact EDIT and READ paths, `NOT_IN_PACKET` for what is deliberately unread, the phases in order, and a checkpoint at each phase boundary.
+
+- **No per-step re-approval.** Inside the admitted lane there is no per-micro-step approval, re-dispatch, path re-binding or re-routing. Each phase ends with a same-session checkpoint (state, evidence, next admitted phase) written to the lane's declared result destination per section 12.
+- **Exact-path packet.** A denied read of a listed path is a typed `PERMISSION_DENIED` scope blocker (vocabulary: `TOOL_AND_FAST_PATH_ROUTING.md` section 8): record it, never reroute, retry or widen it, and continue independent ready work. Nothing outside the packet is read or edited.
+- **Native completion semantics.** Process exit, native goal completion and an accepted work order are three different states; acceptance stays with the GPT integrator/owner. Harvest the evidence file before the next dispatch. Keep the completion report brief (reason at most 700 characters; detail goes to the evidence file). A report or transport failure after completed edits is `RECOVERY_REQUIRED` (section 11): reconcile the exact session and working tree, never replay edits.
+- **Event-first wake.** Wake on the exact dependency in the foreground; no timer, cron, scheduler or detached watcher.
+- **Dependency-blocked versus independent READY.** When the lane is dependency-blocked, pass through `NO_INDEPENDENT_READY_WORK`; when independent READY work exists but is not dispatched, pass through `AUTO_REFILL_REQUIRED` with its A-Faster meaning. Until an executable auto-refill is accepted (#549), `AUTO_REFILL_REQUIRED` is a truthful pass-through to the integrator, never a claim of unattended continuation.
+
+This shape changes how a lane is admitted, not what it may do: it grants no scope, claim, secret, destructive, replay, merge or acceptance authority, and the tier loops above still apply inside every phase.
+
 ## 4. Frozen Candidate rule
 
 Independent reviewers review a stable candidate, not a stream of intermediate commits.
@@ -200,7 +212,7 @@ Broad/full suites may run earlier when the changed boundary is known to have bro
 
 ## 8. Parallelism and WIP limit
 
-Default maximum:
+Default maximum, mirroring `PROJECT-GRAPH.yaml` `rules.default_wip` (the numeric source; keep both equal):
 - **3 mutable implementation lanes**;
 - **1 independent read-only review lane**;
 - keep additional worker capacity free for recovery, blocker diagnosis, or urgent release work.
@@ -215,7 +227,7 @@ A user-approved infrastructure accelerator may temporarily supersede lower-lever
 
 ## 9. GPT / GLM / deterministic-tool role split
 
-Routing is capability-first; model names are implementation choices, not authority.
+Routing is capability-first; model names are implementation choices, not authority. The one route-scoped provider note (execution-first on the authorized CoinTH GLM-5.4 route) lives in `TOOL_AND_FAST_PATH_ROUTING.md` section 2A.
 
 ### GPT MAX / integrator default ownership
 - product/architecture decomposition;
