@@ -2,7 +2,7 @@
 
 Identity schema: GITHUB_ISSUE_V1
 Issue: #798
-Status: BOOTSTRAP_COMPLETE / CLAIMED_UNDER_BOOTSTRAP_EXCEPTION — no protocol doc or test mutated yet
+Status: IMPLEMENTED_REVIEWED / CI_PENDING — Goals B1–B3 done, independent exact-SHA review PASS WITH SHOULD-FIX; MERGE_READY is declared on #798 once exact-head CI is green; GPT integrator merge pending
 Risk: R2 binding coordination-policy docs + contract tests; no source, runtime, provider, security or acceptance-authority change
 Topology: CONTROL_PLANE_ONLY
 
@@ -53,4 +53,8 @@ The orchestrator pre-applies the routing candidate before B1 and the NightShift 
 - Claim route: the canonical durable claim waits on A-Wiki #102. This lane uses the governance-bootstrap exception (docs-only WO + claim comment on #798); the mutation gate is rerun before B1.
 - Collision/dedupe: no live `COLLAB.md` row, open issue, branch or parked PR mutates an allowed path as an active lane. Parked foreign PR #749 (`docs/wo748-sundaymcp-first-routing`, `BEHIND`, no review) also edits `TOOL_AND_FAST_PATH_ROUTING.md`; merge ordering is an integrator decision and this lane neither rebases onto nor absorbs it.
 - NightShift candidate: harvested hash-verified into `runs/WO-P1-790-mgv2/candidates/nightshift-20261207/` (`nightshift.md` c4cabbb6…, `supervisor.md` 166a8cdd…, `review-evidence.md` b1a45e4d…); both base blobs equal the `origin/main` blobs.
-- Replay safety: bootstrap commit only; inspect the exact remote branch head before any retry. Next safe action: rerun the mutation gate, then dispatch Goal B1 in this worktree.
+- 2026-12-07 implementation (one lane worktree, isolated child sessions with exact-path read/edit scopes): B1 `c65dc9e` — protocol +12 net, routing −5, A-FastTask restored to base outside its Conductor-specific steps; B2 `40cd7a2` — A-Faster 984 → about 784 lines with zero test changes; B3 `da86d0a` — the pre-applied NightShift candidate (`db1ea34`, +326 net) minimized to about +85 net against the accepted base with its three dated status sections removed.
+- Independent review (a fresh read-only session, no shared context with the authors): `da86d0a` FAIL — 2 blocking, 12 should-fix. Repair pass `518c0d0` and residual fold `3ea860b`: re-review PASS WITH SHOULD-FIX (12 resolved, S-5 partly, S-9 referred, no new defect). Neither test file changed; 168 passed in the lane worktree at every freeze.
+- Residuals for the integrator: (1) `references/multidevice.md` still names RDC as the primary macOS surface while A-Faster prefers a verified `SundayMCP Mac` — outside this WO's EDIT scope, needs a scope extension or its own WO; (2) S-9, pre-existing test-pinned GLM-5.3 quota wording in A-Faster (`UPSTREAM_PROVIDER_READINESS`), is the subject of WO-P1-792 A1; (3) the GLM-5.4 execution-first pointer records the operator decision in WO-P1-792 and keeps the quota paragraph binding until that sequence is admitted; (4) the pre-dispatch gate lists still differ between routing section 2A, A-FastTask step 3 and `references/conductor.md` — no home decided.
+- Lane mechanics observed (evidence behind the completion-semantics text): an all-upfront planning turn at `max` ends in a reasoning-only length stop; every process exit pauses the native goal; a text-only turn ends the prompt loop; request-rate limits (`1302`) cut long lanes, so lanes run sequentially under a bounded foreground wait.
+- Replay safety: do not re-run Goals B1–B3; lane evidence is under `runs/WO-P1-798/{B1,B2,B3,REVIEW,REPAIR}/` on the executor machine. Next safe action: exact-head CI, then `MERGE_READY` on #798; integrator consistency check and merge.
