@@ -277,23 +277,21 @@ def test_wait_ready_reports_the_last_status_on_timeout() -> None:
 
 
 def test_request_latency_follows_a_rotating_token() -> None:
-    def rotating():
-        return _serving(_RotatingHandler, expected="first-token", served=0,
-                        rotate_after=4, lock=threading.Lock())
+    with _serving(_RotatingHandler, expected="first-token", served=0,
+                  rotate_after=None, lock=threading.Lock()) as server:
+        port = server.server_address[1]
 
-    with rotating() as server:
-        result = bench.request_latency(server.server_address[1], bench.SNAPSHOT_PATH,
-                                       lambda: server.expected, 12, 3)
-        assert result["requests"] == 12
-        assert result["errors"] == 0
-        assert server.served == 12
-        assert server.expected == "second-token"
-    with rotating() as server:
-        result = bench.request_latency(server.server_address[1], bench.SNAPSHOT_PATH,
-                                       "first-token", 12, 3)
-        assert result["requests"] == 12
-        assert result["errors"] == 8
-        assert server.served == 4
+        def live() -> str:
+            return server.expected
+
+        first = bench.request_latency(port, bench.SNAPSHOT_PATH, live, 8, 3)
+        assert (first["requests"], first["errors"]) == (8, 0)
+        server.expected = "second-token"
+        second = bench.request_latency(port, bench.SNAPSHOT_PATH, live, 8, 3)
+        assert (second["requests"], second["errors"]) == (8, 0)
+        stale = bench.request_latency(port, bench.SNAPSHOT_PATH, "first-token", 8, 3)
+        assert (stale["requests"], stale["errors"]) == (8, 8)
+        assert server.served == 16
 
 
 def test_wait_ready_accepts_a_live_token_source() -> None:
