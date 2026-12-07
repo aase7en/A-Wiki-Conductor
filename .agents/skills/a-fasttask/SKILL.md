@@ -36,7 +36,7 @@ task, claim, provider, review, merge, completion, or memory authority.
   recovery, risk classification, core-surface readiness discovery, and a
   claimed non-overlapping lane before mutable work starts.
 - Safe parallel-lane fill or recycle: choosing work for a free WIP lane within
-  the existing WIP budget (`PROJECT-GRAPH.yaml` `rules.default_wip`).
+  the existing `3 mutable + 1 read-only review` limit.
 - Cross-executor continuation or takeover of a stalled/lane-lost session.
 - Explicit closeout of a temporary lane/worktree at end of lane.
 
@@ -70,13 +70,7 @@ task, claim, provider, review, merge, completion, or memory authority.
    rules, and reconcile side effects/replay safety before any takeover of an
    ambiguous state. A fresh chat/session never means a fresh task. This is
    recovery/harvest routing only — A-FastTask creates no new
-   execution store or lifecycle state. A process exit, a native goal
-   completion report and an accepted work order are three different states:
-   harvest the lane's evidence file and reconcile the exact session and
-   working tree before any redispatch
-   (`docs/agent-collab/FAST_EXECUTION_PROTOCOL.md` section 3); a report or
-   transport failure after completed edits is `RECOVERY_REQUIRED`, never a
-   replay of the edits.
+   execution store or lifecycle state.
 2. BOOTSTRAP — for a substantial project/engineering session, attempt the
    lightweight READ-ONLY core-surface discovery defined by
    `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md`: RDC exact device/runtime,
@@ -155,15 +149,20 @@ task, claim, provider, review, merge, completion, or memory authority.
    verified surface remain available subject to their own gates.
 4. PIPELINE FILL — decompose independent READY work, then use the existing
    claim/lease + execution authorities to dispatch every eligible bounded GLM
-   lane up to the current WIP/provider-capacity limits. Lane roles, the
-   limits on lanes operating an accepted Kilo/Claude GLM route, independent
-   read-only challenge of GLM output, the dispatch-first / harvest-later rule
-   and the status of harness-native helpers (`/goal`, `/plan`, `/init`) are
-   defined in `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` (lane
-   execution rule; dispatch-first / harvest-later); apply them by reference.
-   Transitional Serena use, if any, is private per lane/worktree and
-   optional. Sol reconciles all findings and remains final acceptance
-   authority. Optimize accepted throughput while obeying quota, cost,
+   lane up to the current WIP/provider-capacity limits. Sol also assigns
+   non-overlapping lane roles: implementation where claimed, GLM
+   task-packet/dispatch assistance, deterministic verification, adversarial
+   read-only review, and recovery/reserve. Lanes may help prepare or operate
+   an accepted Kilo/Claude GLM route only within explicit scope and provider
+   authority. Transitional Serena use, if any, is private per lane/worktree
+   and optional. Prefer dispatch-first / harvest-later: Sol must not
+   serialize independent work merely to wait for an earlier GLM report. GLM
+   outputs should be challenged by an independent read-only lane when
+   available; under default WIP only one such review lane runs at a time
+   while other lanes remain standby or work inside already-owned lanes. Sol
+   reconciles all findings and remains final acceptance authority.
+   Harness-native helpers such as `/goal`, `/plan`, `/init`, and equivalents are
+   conveniences only. Optimize accepted throughput while obeying quota, cost,
    WIP, scope, claims, and `1 MUTABLE HOTSPOT = 1 MUTATION OWNER`.
 5. BRANCH — choose the one existing workflow that fits (normal fast path, R3
    high-risk path, continuation, takeover, or closeout) and read only the
@@ -202,7 +201,8 @@ task, claim, provider, review, merge, completion, or memory authority.
    independent ready work. Admission and completion semantics are defined in
    `docs/agent-collab/FAST_EXECUTION_PROTOCOL.md` section 3; this skill adds
    no rule and no authority, and a phase handed to a different executor or
-   execution surface still ends this routing decision at that boundary.
+   execution surface still ends this routing decision at that boundary. The
+   existing destructive and high-impact approval gates still apply.
 
 ## Authority floor
 

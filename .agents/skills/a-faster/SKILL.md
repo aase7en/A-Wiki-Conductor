@@ -85,8 +85,10 @@ Never multiply WIP by device, harness, repository, or session. All sessions,
 devices, and harnesses for the project share this one budget, and every
 invocation reconstructs current occupancy from durable evidence (census + lane
 occupancy matrix), never from chat/session memory; a session or tool timeout is
-not failure and never resets occupancy (`references/multidevice.md` "Global
-capacity"; routing section 1 "Global cross-repo WIP accounting").
+not failure and never resets occupancy — a slot stays occupied until census
+evidence shows that lane terminal or absent (dispositions:
+`references/durable-lanes.md` section 5) (`references/multidevice.md`
+"Global capacity"; routing section 1 "Global cross-repo WIP accounting").
 
 AUTO-FILL: after recovery/census/harvest and the collision gate,
 automatically fill every free safe active slot from independent READY nodes up
@@ -145,9 +147,9 @@ compute budget. Accepted Issue #537 changes claimed continuity capacity only
 Truthful pass-through (protocol section 3 "One admitted multi-phase Goal"): a
 lane that is dependency-blocked passes through `NO_INDEPENDENT_READY_WORK`; a
 lane with independent READY work that is not being dispatched passes through
-`AUTO_REFILL_REQUIRED`. Executable auto-refill (Issue #549) is not deployed:
-`AUTO_REFILL_REQUIRED` is a truthful report to the integrator, never a claim of
-unattended or 24-hour continuation.
+`AUTO_REFILL_REQUIRED`. Until an executable auto-refill (Issue #549) is
+accepted and deployed, `AUTO_REFILL_REQUIRED` is a truthful report to the
+integrator, never a claim of unattended or 24-hour continuation.
 
 ### Activation receipt — tasking vs explanation
 
@@ -226,12 +228,12 @@ For every substantial A-Sunday Conductor engineering session:
 
 1. attempt lightweight READ-ONLY readiness discovery per
    `references/multidevice.md` ("Mandatory substantial-session readiness
-   sweep"): **SunDay-Worker 1..5** individually, `SundayMCP Mac`, and RDC/device
-   discovery for every connected Windows/macOS device, recording each surface as
-   available, unavailable, or a typed surface blocker such as
-   `PLUGIN_NOT_EXPOSED_TO_CHAT` — never claim a Worker ran when the current
-   harness cannot invoke it, and record online surfaces separately from
-   mutation admission;
+   sweep") for **SunDay-Worker 1..5** individually and RDC/device discovery for
+   every connected Windows/macOS device, plus `SundayMCP Mac` when exposed,
+   recording each surface as available, unavailable, or a typed surface
+   blocker such as `PLUGIN_NOT_EXPOSED_TO_CHAT` — never claim a Worker ran
+   when the current harness cannot invoke it, and record online surfaces
+   separately from mutation admission;
 2. run the PROJECT/TASK DELEGATED-RUN CENSUS below, including the latest
    durable cross-device lifecycle pulse/freshness evidence for every material
    lane, and reconcile or harvest everything it finds before allocating new
@@ -267,8 +269,9 @@ These are routing preferences, not authority and not permanent Worker roles:
 - **GitHub:** remains remote Issue/PR/SHA/CI/merge truth, not a substitute for
   either device's local dirty-state/ownership proof. Use the GitHub connector
   when it is callable; if connector invocation is unavailable, record the typed
-  surface failure. A locally authenticated `gh` CLI is an explicit fallback
-  under the same repo/task authority and must not be described as the connector.
+  surface failure. A locally authenticated `gh` CLI may be used only as an
+  explicit fallback under the same repo/task authority and must not be
+  described as the connector.
 
 A missing preferred surface blocks only dependent work. Re-route through the
 next already-authorized surface without changing task/claim/scope semantics.
@@ -368,13 +371,14 @@ census + lane occupancy projection and rerun the collision gate at least:
 - after material remote-main/claim/ownership drift is observed.
 
 This is lifecycle/event-driven reconciliation, not background polling. Wake
-event-first on the exact dependency through the harness's native wait
-(`schedule_wakeup`, protocol section 3); never add a prose timer, cron, scheduler
-or detached watcher. Plain ChatGPT does not self-wake after a turn ends; a later
-turn/session reconstructs truth from durable Issue/WO/run-pointer/Git/runtime
-evidence before continuing. Overnight continuation, stop gates and turn receipts
-are owned by `../a-nightshift/SKILL.md`; this profile points there
-and restates none of them.
+event-first on the exact dependency as protocol section 3 defines it, one
+foreground wait bound to that dependency; never add a prose timer, cron,
+scheduler or detached watcher. Plain ChatGPT does not self-wake after a turn
+ends; a later turn/session reconstructs truth from durable
+Issue/WO/run-pointer/Git/runtime evidence before continuing. Overnight
+continuation, stop gates and turn receipts are owned by
+`../a-nightshift/SKILL.md`; this profile points there and restates none of
+them.
 
 ## PRE-DISPATCH DEDUPE GATE (before every material GLM launch)
 
@@ -447,9 +451,9 @@ Before **every material GLM dispatch**: pass the PRE-DISPATCH DEDUPE GATE
 above (recover outstanding delegated executions first); verify the exact lane
 binding `repo -> worktree -> branch -> HEAD -> task/claim -> scope` (routing
 section 1); refresh quota/readiness and prove the exact harness/model route per
-routing section 2A, `docs/runbooks/cointh-glm-quota.md` and WO-P1-792 (the
-scoped GLM-5.4 execution-first policy); and create a durable execution
-pointer/result destination before or at launch (`references/durable-lanes.md`).
+routing section 2A and `docs/runbooks/cointh-glm-quota.md`; and create a
+durable execution pointer/result destination before or at launch
+(`references/durable-lanes.md`).
 
 Preferred routes:
 
@@ -639,8 +643,9 @@ a listed path is a typed `PERMISSION_DENIED` scope blocker (routing section 8):
 record it, never reroute, retry or widen it, and continue independent ready
 work. Process exit, native goal completion and an accepted work order are
 three different states: harvest the evidence file before the next dispatch,
-keep the completion report at most 700 characters, and treat a report or
-transport failure after completed edits as `RECOVERY_REQUIRED`, never a replay.
+keep the completion report within the harness's accepted report length, and
+treat a report or transport failure after completed edits as
+`RECOVERY_REQUIRED`, never a replay.
 
 The normal goal tree is bounded:
 PARENT_GOAL -> KILO_GLM_CHILD -> OPTIONAL_JEV_ADVISORY.

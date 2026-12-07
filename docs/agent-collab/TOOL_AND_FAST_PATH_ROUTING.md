@@ -164,10 +164,12 @@ Use the current evidence-based order:
 5. GPT/Luna (GPT-5.6 Sol) directly only with a recorded GLM blocker (`BLOCKED`), or for work that policy keeps with the supervisor: decomposition, trust/authority/architecture, integration, final adjudication/acceptance.
 6. GPT-6 Astra only for material unresolved architecture/trust ambiguity, contradictory high-impact findings, or difficult repeated failure after root-cause work.
 
-Execution-first routing applies only to the authorized CoinTH GLM-5.4 route;
-`WO-P1-792` and `docs/runbooks/cointh-glm-quota.md` define that policy. It
-changes neither the GLM-5.3 wording in this section nor any other provider
-policy.
+A route-scoped execution-first policy for the authorized CoinTH GLM-5.4
+route is recorded as an operator decision in
+docs/work-orders/WO-P1-792-cointh-hermes-admission.md; its canonical change
+sequence is not yet admitted. Until it is accepted into
+docs/runbooks/cointh-glm-quota.md, the quota paragraph below applies to
+every GLM route.
 
 For Kilo, bind the exact executable and explicit claimed `--dir`; make the task prompt the first positional argument after `kilo run`, before flags such as `--model`, `--variant`, `--dir`, or `--file`. Do not require `kilo roll-call` or a separate upstream smoke/READY assertion before useful work; only an explicit failure from the actual request establishes that route's current throttle/unavailability. Immediately before every material GLM dispatch, make one fresh no-cache GET to `https://cointh.com/glm/api/quota` with `x-api-key` sourced only from the already-bound `COINTH_GLM_AUTH_TOKEN` environment variable. A complete consistent HTTP 200 tuple with `remaining_5h > 0` and no positive expiry flag is `PROXY_QUOTA_STATE=AVAILABLE`, including when `window_source=stale`; preserve that metadata but do not use it as a veto. `remaining_5h == 0` is `EXHAUSTED`; unavailable credentials, transport/non-200 errors, expired or malformed/inconsistent tuples are `UNKNOWN`. HTTP 401/403 is auth/entitlement evidence, never quota exhaustion. Do not infer upstream failure from proxy counters. Let the real authorized GLM request establish the route for that attempt; only an explicit upstream rate-limit response with reset evidence blocks that provider/model route until reset. Harvest/reconcile terminal delegated work before retry. Independent-review gates remain independent, and never silently substitute a different or paid model/provider. See `docs/runbooks/cointh-glm-quota.md`.
 
@@ -270,7 +272,7 @@ After a coherent candidate is frozen:
 - collect findings once, deduplicate them, classify severity, then repair in one bounded batch;
 - do not rerun broad suites or full rereviews unless the repair changes the trusted boundary.
 
-This follows the repository WIP limit (`FAST_EXECUTION_PROTOCOL.md` section 8; numeric source `PROJECT-GRAPH.yaml` `rules.default_wip`; cross-repo accounting under section 1) unless the active work order explicitly narrows or expands it.
+This follows the repository WIP limit (`FAST_EXECUTION_PROTOCOL.md` section 8; numeric source `PROJECT-GRAPH.yaml` `rules.default_wip`; cross-repo accounting under section 1 "Global cross-repo WIP accounting") unless the active work order explicitly narrows or expands it.
 
 ## 7. Anti-loop / anti-latency rules
 
@@ -309,6 +311,11 @@ Classify accurately:
 - `RUNTIME_UNVERIFIED`
 - `COST_UNKNOWN`
 - `UNKNOWN_FAILURE`
+
+`PERMISSION_DENIED` — the harness refused a listed packet path or tool; a
+scope blocker: record it, never bypass it, and continue independent ready
+work (protocol section 3). `PERMISSION_FAILURE` — a tool failed for a
+permission reason outside packet scope.
 
 A failed tool blocks only the dependent step. Continue other safe independent work when possible.
 

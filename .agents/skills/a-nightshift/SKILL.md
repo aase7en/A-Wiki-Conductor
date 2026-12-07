@@ -125,9 +125,9 @@ independent review lane of its own.
   not an extra nesting level. No deeper nesting is introduced.
 
 Model and provider policy is defined by
-`docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` section 2A,
-`docs/runbooks/cointh-glm-quota.md`, and WO-P1-792: a route the operator
-authorizes for one session is never a binding policy expansion here.
+`docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` section 2A and
+`docs/runbooks/cointh-glm-quota.md`: a route the operator authorizes for one
+session is never a binding policy expansion here.
 
 ## Low-cost Codex supervisor
 

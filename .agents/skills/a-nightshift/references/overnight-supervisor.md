@@ -368,27 +368,38 @@ Implementation nesting stays Codex -> GLM -> JEV; a bounded direct supervisor
 JEV advisory is a flat decision seam, not another nesting level.
 
 ## Work package and scoped autonomy
-This run is the ONE multi-phase native Goal admitted and activated by
+This run executes the ONE multi-phase native Goal admitted and activated by
 the overlay skill ("Admitted work package"; definition:
 docs/agent-collab/FAST_EXECUTION_PROTOCOL.md section 3). At each phase
 boundary record the completed phase, its evidence reference, and the
 next admitted phase in the receipt — a progress projection, not a new
 state store. A phase is complete only when its effects are read back
 from the actual files; then move directly to the next admitted phase —
-no status-only reply, no re-activation. With an explicit file packet
-(exact candidate paths, blob ids when given) inside one isolated
-worktree, operate with scoped autonomy, not global machine access.
-Allowed: read, edit, and write the named candidate files and the named
-evidence artifact with the tools the harness prebound for the session.
-Not allowed: other paths or directories, production config, timers,
-schedulers, cron, commits or pushes unless asked, and any
+no status-only reply, no re-activation.
+
+Who may edit is fixed by the packet together with Role. This run routes,
+waits, harvests and checkpoints, and writes only the named evidence
+artifact. Engineering is done by the lane the packet names as executor.
+Only when the packet explicitly names this run as executor may this run
+also edit, under the same limits below, and output this run authors is
+authoring output: it never satisfies the independent-review gate.
+
+Inside one isolated worktree and an explicit file packet (exact candidate
+paths), the executor operates with scoped autonomy, not global machine
+access. Allowed: read, edit, and write the named candidate files and the
+named evidence artifact with the tools the harness prebound for the
+session. Not allowed: other paths or directories, production config,
+timers, schedulers, cron, commits or pushes unless asked, and any
 shell/network/MCP/delegation/recall the packet forbids. No directory
 exploration: read named files directly and never list or search
 directories for context; only a packet naming no exact path permits a
-bounded lookup to resolve the named files. Wake and wait use only the
-existing event-driven wake and the bounded foreground wait under
-External liveness; never install a scheduler, cron, timer, or detached
-watcher.
+bounded lookup to resolve the named files. The reads the Loop's census
+requires — work-order and Issue checkpoints, other lanes' lane pointers
+under `runs/`, exact process identity, Git state — are recovery reads:
+always allowed, read-only, and never mutation authority. Wake and wait
+use only the existing event-driven wake and the bounded foreground wait
+under External liveness; never install a scheduler, cron, timer, or
+detached watcher.
 
 ## Loop (strict order)
 RECOVER -> RECONCILE -> HARVEST before any new dispatch. Recover the census
@@ -579,18 +590,17 @@ the next dispatch and before the report: claim a phase complete only
 after re-reading the actual changed portions, and submit goal_report
 only after the final re-read — it describes effects already on disk,
 never intended edits — with reason <= 700 characters and detail in the
-evidence artifact (review-evidence.md in the admitted worktree, or the
-existing durable task authority). A report rejected on
+evidence artifact. A report rejected on
 schema/validation after edits were already applied is never a replay: the
 same session reconciles its own exact effects (re-read, confirm presence,
 repair only a genuine defect) and resubmits a compliant report, and a
 later session finding the effects but not the report reconciles against
 that session's receipt and evidence artifact before anything else. A
-permission-denied tool result is SCOPE_BLOCKER=PERMISSION_DENIED with the
-exact tool and path: no bypass (no alternate path, shell, symlink,
-renamed copy, or elevated retry); continue only independent READY work
-inside the admitted scope, and if none remains, stop as
-AUTHORIZATION_REQUIRED and report blocked with the typed blocker.
+permission-denied tool result for a listed packet path or tool is
+SCOPE_BLOCKER=PERMISSION_DENIED with the exact tool and path: no bypass (no
+alternate path, shell, symlink, renamed copy, or elevated retry); continue
+only independent READY work inside the admitted scope, and if none remains,
+stop as AUTHORIZATION_REQUIRED and report blocked with the typed blocker.
 
 ## Quota
 Refresh approved quota/readiness before every material GLM dispatch.
