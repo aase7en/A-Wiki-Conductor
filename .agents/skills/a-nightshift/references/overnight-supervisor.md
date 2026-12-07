@@ -377,12 +377,13 @@ state store. A phase is complete only when its effects are read back
 from the actual files; then move directly to the next admitted phase —
 no status-only reply, no re-activation.
 
-Who may edit is fixed by the packet together with Role. This run routes,
-waits, harvests and checkpoints, and writes only the named evidence
-artifact. Engineering is done by the lane the packet names as executor.
-Only when the packet explicitly names this run as executor may this run
-also edit, under the same limits below, and output this run authors is
-authoring output: it never satisfies the independent-review gate.
+Who can edit is fixed by the packet together with Role. This run routes,
+waits, harvests and checkpoints, writes only the named evidence
+artifact, and is never the primary engineer. Engineering is done by the
+lane the packet names as executor — a separate executor lane, or the
+Codex heavy fallback that A-Faster admits only after a structured
+`GLM_ROUTE_BLOCKED`. Authoring output is reviewed independently and is
+never accepted by its author.
 
 Inside one isolated worktree and an explicit file packet (exact candidate
 paths), the executor operates with scoped autonomy, not global machine
