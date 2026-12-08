@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -12,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "lane_preflight.py"
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
 
 
 def _load_script():
@@ -26,7 +29,14 @@ preflight = _load_script()
 
 NOTE = "docs/note.md"
 NEW = "docs/new_note.md"
-IDENTITY = ("-c", "user.name=test", "-c", "user.email=test@example.com")
+IDENTITY = (
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "commit.gpgsign=false",
+)
 
 
 def _git(worktree: Path, *args: str) -> str:
@@ -110,28 +120,32 @@ def _write_packet(
     return repo.attempt
 
 
+def _argv_for(attempt: Path, worktree: Path, head: str) -> list[str]:
+    return ["--attempt-dir", str(attempt), "--worktree", str(worktree), "--expected-head", head]
+
+
 def _argv(repo: _Repo, expected_head: str | None = None) -> list[str]:
     head = repo.head if expected_head is None else expected_head
-    return [
-        "--attempt-dir",
-        str(repo.attempt),
-        "--worktree",
-        str(repo.worktree),
-        "--expected-head",
-        head,
-    ]
+    return _argv_for(repo.attempt, repo.worktree, head)
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> _Repo:
-    root = tmp_path.resolve()
+def _make_repo(root: Path, ignore_runs: bool = True) -> _Repo:
+    """Create the small repository and the attempt directory under root."""
+    root = root.resolve()
     worktree = root / "repo"
     attempt = root / "attempt"
     _write(worktree / NOTE, "note v1\n")
+    if ignore_runs:
+        _write(worktree / ".gitignore", "runs/\n")
     _git(worktree, "init", "-q")
     _git(worktree, "add", ".")
     _git(worktree, *IDENTITY, "commit", "-q", "-m", "init")
     return _Repo(worktree, attempt, _git(worktree, "rev-parse", "HEAD"))
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> _Repo:
+    return _make_repo(tmp_path)
 
 
 def test_default_packet_passes(repo: _Repo, capsys: pytest.CaptureFixture[str]) -> None:
@@ -303,3 +317,163 @@ def test_format_report_layout(repo: _Repo) -> None:
         "  " + "(new file)".ljust(42) + " " + NEW,
         "PREFLIGHT PASS",
     ]
+
+
+def test_fail_closed_paths(
+    repo: _Repo, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    def assert_fails_closed(argv: list[str], part: str) -> None:
+        assert preflight.main(argv) == 1
+        lines = capsys.readouterr().out.strip().splitlines()
+        assert lines[-2] == "PREFLIGHT FAIL"
+        assert lines[-1].startswith(f"  - {part}: ")
+        assert "could not be checked" in lines[-1] or "could not run" in lines[-1]
+
+    _write_packet(repo, [NOTE], [NEW])
+    (repo.attempt / "scope.json").unlink()
+    assert_fails_closed(_argv(repo), "scope.json could not be checked")
+
+    _write(repo.attempt / "scope.json", "{")
+    assert_fails_closed(_argv(repo), "scope.json could not be checked")
+
+    _write(repo.attempt / "scope.json", "[]")
+    assert_fails_closed(_argv(repo), "scope.json could not be checked")
+
+    _write_packet(repo, [NOTE], [NEW])
+    (repo.attempt / "objective.txt").unlink()
+    assert_fails_closed(_argv(repo), "objective.txt could not be checked")
+
+    _write_packet(repo, [NOTE], [NEW])
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    argv = _argv_for(repo.attempt, empty, repo.head)
+    assert_fails_closed(argv, "repository identity could not be checked")
+
+
+def test_preexisting_edit_path(repo: _Repo) -> None:
+    objective = _objective(repo.worktree, [], [NOTE])
+    _write_packet(repo, [NOTE], [NOTE], objective=objective)
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == []
+    assert report.blobs == {NOTE: _note_blob(repo)}
+
+    scratch = "docs/scratch.md"
+    _write(repo.worktree / scratch, "scratch\n")
+    _write_packet(repo, [NOTE], [scratch])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    read_failure = f"READ path is neither tracked nor an ignored runs/ input: {scratch}"
+    edit_failure = f"EDIT path is neither tracked nor an ignored runs/ file: {scratch}"
+    assert report.failures == [read_failure, edit_failure]
+
+
+def test_unknown_permission_key_must_deny(repo: _Repo) -> None:
+    scope = _scope([NOTE], [NEW])
+    _perm(scope)["mcp"] = "allow"
+    attempt = _write_packet(repo, [NOTE], [NEW], scope=scope)
+    report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+    expected = "permission key not covered by the preflight is not denied: mcp"
+    assert report.failures == [expected]
+
+    scope = _scope([NOTE], [NEW])
+    _perm(scope)["mcp"] = "deny"
+    attempt = _write_packet(repo, [NOTE], [NEW], scope=scope)
+    report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+    assert report.failures == []
+
+
+def test_manifest_key_must_be_normalised(repo: _Repo) -> None:
+    plain = _objective(repo.worktree, [NOTE], [NEW])
+    bad_keys = (
+        "",
+        ".",
+        "/abs/note.md",
+        "C:/note.md",
+        "docs\\note.md",
+        "docs//note.md",
+        "docs/./note.md",
+        "docs/../note.md",
+    )
+    for key in bad_keys:
+        attempt = _write_packet(repo, [NOTE, key], [NEW], objective=plain)
+        report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+        expected = f"manifest path is not a normalised relative file path: {key}"
+        assert expected in report.failures
+
+    objective = _objective(repo.worktree, [NOTE, "docs"], [NEW])
+    attempt = _write_packet(repo, [NOTE, "docs"], [NEW, "docs"], objective=objective)
+    report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+    assert "EDIT path is not a regular file: docs" in report.failures
+
+
+def test_path_expression(repo: _Repo, tmp_path: Path) -> None:
+    note = (repo.worktree / NOTE).as_posix()
+    new = (repo.worktree / NEW).as_posix()
+    objective = (
+        f"Working directory: {repo.worktree.as_posix()}\n"
+        f"Read {note}.\n"
+        f"Create [{new}].\n"
+    )
+    _write_packet(repo, [NOTE], [NEW], objective=objective)
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == []
+
+    spaced = _make_repo(tmp_path / "with space")
+    _write_packet(spaced, [NOTE], [NEW])
+    report = preflight.run_preflight(spaced.attempt, spaced.worktree, spaced.head)
+    expected = f"working directory path contains whitespace: {spaced.worktree}"
+    assert expected in report.failures
+
+
+def test_runs_carve_out_needs_git_ignore(repo: _Repo, tmp_path: Path) -> None:
+    _write(repo.worktree / "runs" / "input.md", "input\n")
+    _write_packet(repo, [NOTE, "runs/input.md"], [NEW])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == []
+
+    bare = _make_repo(tmp_path / "bare", ignore_runs=False)
+    _write(bare.worktree / "runs" / "input.md", "input\n")
+    _write_packet(bare, [NOTE, "runs/input.md"], [NEW])
+    report = preflight.run_preflight(bare.attempt, bare.worktree, bare.head)
+    expected = "READ path under runs/ is not ignored by git: runs/input.md"
+    assert report.failures == [expected]
+
+    if os.name != "nt":
+        os.symlink(repo.worktree / NOTE, repo.worktree / "runs" / "link.md")
+        _write_packet(repo, [NOTE, "runs/link.md"], [NEW])
+        report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+        expected = "READ path is a symbolic link: runs/link.md"
+        assert report.failures == [expected]
+
+
+def test_crlf_working_tree_matches_head(repo: _Repo) -> None:
+    _git(repo.worktree, "config", "core.autocrlf", "true")
+    _write(repo.worktree / NOTE, "note v1\r\n")
+    _git(repo.worktree, "add", NOTE)
+    _write_packet(repo, [NOTE], [NEW])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == []
+    assert report.blobs[NOTE] == _note_blob(repo)
+    assert b"\r\n" in (repo.worktree / NOTE).read_bytes()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive letters exist only on Windows")
+def test_lowercase_drive_letter_passes(repo: _Repo) -> None:
+    native = str(repo.worktree)
+    lowered = native[0].lower() + native[1:]
+    objective = _objective(repo.worktree, [NOTE], [NEW], native=True).replace(native, lowered)
+    _write_packet(repo, [NOTE], [NEW], objective=objective)
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == []
+
+
+@pytest.mark.parametrize(
+    "tool, value, expected",
+    [(tool, "allow", f"{tool} is not denied") for tool in preflight.DENIED_TOOLS]
+    + [(tool, "deny", f"{tool} is not allowed") for tool in preflight.ALLOWED_TOOLS],
+)
+def test_permission_tools_are_pinned(repo: _Repo, tool: str, value: str, expected: str) -> None:
+    scope = _scope([NOTE], [NEW])
+    _perm(scope)[tool] = value
+    attempt = _write_packet(repo, [NOTE], [NEW], scope=scope)
+    report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+    assert report.failures == [expected]

@@ -7,7 +7,8 @@ permission manifest) and objective.txt (the instruction that names every
 manifest path). Checks, with no model inference:
   1. worktree HEAD equals the expected head and no tracked file is modified
   2. every READ path and every pre-existing EDIT path exists on disk and, when
-     tracked, its git blob equals the blob at HEAD
+     tracked, its git blob equals the blob at HEAD; a path under runs/ that is
+     not tracked is accepted only when git ignores it and it is not a symbolic link
   3. every absolute path named in objective.txt is a manifest path named exactly
      once (the working directory itself may be named once), and every manifest
      path is named in the objective
@@ -15,7 +16,8 @@ manifest path). Checks, with no model inference:
      path is a verbatim allow key; every EDIT path is also readable; shell, task,
      skill, network and recall are denied; goal and goal_report are allowed
 Exit 0 only when all checks pass. The script never writes, deletes or changes
-anything.
+anything. A relative reference in the objective (for example ../other.md) is
+not checked; only absolute paths are.
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-ABSOLUTE_PATH = re.compile(r"(?<![\w.:/])(?:/[^\s)\"'`<>*,;]+|[A-Za-z]:[\\/][^\s)\"'`<>*,;]+)")
+ABSOLUTE_PATH = re.compile(r"(?<![\w.:/])(?:/[^\s)\]\"'`<>*,;]+|[A-Za-z]:[\\/][^\s)\]\"'`<>*,;]+)")
 CATCH_ALL = "*"
 RULE_TOOLS = ("read", "edit")
 DENIED_TOOLS = (
@@ -41,6 +43,7 @@ DENIED_TOOLS = (
 )
 ALLOWED_TOOLS = ("goal", "goal_report")
 NEW_FILE = "(new file)"
+TOKEN_SUFFIX = ".]}:?!"
 CHECK_ERRORS = (
     OSError,
     ValueError,
@@ -48,12 +51,15 @@ CHECK_ERRORS = (
     TypeError,
     AttributeError,
     subprocess.CalledProcessError,
+    subprocess.TimeoutExpired,
 )
 
 
 def _git_env() -> dict[str, str]:
-    """Return the environment for a read-only git call: no optional index locks."""
+    """Return the environment for a read-only git call that cannot be redirected."""
     env = dict(os.environ)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(name, None)
     env["GIT_OPTIONAL_LOCKS"] = "0"
     return env
 
@@ -67,6 +73,8 @@ def git(worktree: Path, *args: str) -> str:
         encoding="utf-8",
         errors="replace",
         env=_git_env(),
+        stdin=subprocess.DEVNULL,
+        timeout=60,
     )
     return result.stdout.strip()
 
@@ -93,8 +101,17 @@ def check_identity(worktree: Path, expected_head: str) -> list[str]:
     return failures
 
 
+def _is_normalised_rel(key: str) -> bool:
+    """Return whether key is a normalised relative file path written with forward slashes."""
+    if not key or key == "." or key.startswith("/") or "\\" in key:
+        return False
+    if re.match(r"[A-Za-z]:[\\/]", key):
+        return False
+    return all(component not in ("", ".", "..") for component in key.split("/"))
+
+
 def check_scope(scope: dict) -> tuple[list[str], list[str], list[str]]:
-    """Return (failures, read_paths, edit_paths); the catch-all rule is left out."""
+    """Return (failures, read_paths, edit_paths); the catch-all and invalid keys are left out."""
     failures: list[str] = []
     perm = scope["agent"]["code"]["permission"]
     for tool in RULE_TOOLS:
@@ -115,11 +132,38 @@ def check_scope(scope: dict) -> tuple[list[str], list[str], list[str]]:
     for tool in ALLOWED_TOOLS:
         if perm.get(tool) != "allow":
             failures.append(f"{tool} is not allowed")
+    known = {*RULE_TOOLS, *DENIED_TOOLS, *ALLOWED_TOOLS}
+    for key, value in perm.items():
+        if key not in known and value != "deny":
+            failures.append(f"permission key not covered by the preflight is not denied: {key}")
     read_paths = [key for key in perm["read"] if key != CATCH_ALL]
     edit_paths = [key for key in perm["edit"] if key != CATCH_ALL]
+    for key in dict.fromkeys([*read_paths, *edit_paths]):
+        if not _is_normalised_rel(key):
+            failures.append(f"manifest path is not a normalised relative file path: {key}")
+    read_paths = [key for key in read_paths if _is_normalised_rel(key)]
+    edit_paths = [key for key in edit_paths if _is_normalised_rel(key)]
     for rel in sorted(set(edit_paths) - set(read_paths)):
         failures.append(f"EDIT path is not readable: {rel}")
     return failures, read_paths, edit_paths
+
+
+def _is_ignored(worktree: Path, rel: str) -> bool:
+    """Return whether git ignores rel in the worktree."""
+    try:
+        git(worktree, "check-ignore", "-q", "--", rel)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def _runs_failures(worktree: Path, rel: str, disk: Path, kind: str) -> list[str]:
+    """Return the failures for an untracked path under runs/; the link message wins."""
+    if disk.is_symlink():
+        return [f"{kind} path is a symbolic link: {rel}"]
+    if not _is_ignored(worktree, rel):
+        return [f"{kind} path under runs/ is not ignored by git: {rel}"]
+    return []
 
 
 def check_files(
@@ -134,7 +178,10 @@ def check_files(
         if not disk.is_file():
             if rel in edit_set:
                 continue
-            failures.append(f"READ path missing on disk: {rel}")
+            if disk.is_symlink() or disk.exists():
+                failures.append(f"READ path is not a regular file: {rel}")
+            else:
+                failures.append(f"READ path missing on disk: {rel}")
             continue
         on_disk = git(worktree, "hash-object", str(disk))
         blobs[rel] = on_disk
@@ -146,6 +193,8 @@ def check_files(
                 )
         elif not rel.startswith("runs/"):
             failures.append(f"READ path is neither tracked nor an ignored runs/ input: {rel}")
+        else:
+            failures.extend(_runs_failures(worktree, rel, disk, "READ"))
     for rel in sorted(edit_paths):
         disk = worktree / rel
         if disk.is_file():
@@ -153,6 +202,10 @@ def check_files(
                 continue
             if not rel.startswith("runs/"):
                 failures.append(f"EDIT path is neither tracked nor an ignored runs/ file: {rel}")
+            else:
+                failures.extend(_runs_failures(worktree, rel, disk, "EDIT"))
+        elif disk.is_symlink() or disk.exists():
+            failures.append(f"EDIT path is not a regular file: {rel}")
         else:
             if not disk.parent.is_dir():
                 failures.append(f"EDIT path parent directory missing: {rel}")
@@ -163,9 +216,11 @@ def check_files(
 def _manifest_key(abs_path: str, worktree: Path) -> str | None:
     """Map an absolute path to its manifest key, "." for the worktree, None if outside it."""
     try:
-        rel = os.path.relpath(abs_path, worktree).replace("\\", "/")
+        rel = os.path.relpath(abs_path, worktree)
     except ValueError:
         return None
+    if os.sep == "\\":
+        rel = rel.replace("\\", "/")
     if rel == ".":
         return "."
     if os.path.isabs(rel) or rel == ".." or rel.startswith("../"):
@@ -173,31 +228,63 @@ def _manifest_key(abs_path: str, worktree: Path) -> str | None:
     return rel
 
 
+def _named_key(key: str | None, manifest: set[str]) -> str | None:
+    """Return key when it is the working directory or a manifest path, else None."""
+    if key is None or (key != "." and key not in manifest):
+        return None
+    return key
+
+
+def _resolve_token(raw: str, worktree: Path, manifest: set[str]) -> tuple[str, str | None]:
+    """Return the token as counted and its key, retrying once without trailing punctuation."""
+    key = _named_key(_manifest_key(raw, worktree), manifest)
+    if key is not None:
+        return raw, key
+    token = raw.rstrip(TOKEN_SUFFIX)
+    if token != raw:
+        key = _named_key(_manifest_key(token, worktree), manifest)
+    return token, key
+
+
 def check_objective(
     attempt_dir: Path, worktree: Path, manifest: set[str]
 ) -> tuple[list[str], dict[str, int]]:
-    """Return (failures, named_counts) for the absolute paths the objective names."""
+    """Return (failures, named_counts); the once-rule is applied per manifest key."""
     failures: list[str] = []
-    named_counts: dict[str, int] = {}
+    if any(character.isspace() for character in str(worktree)):
+        failures.append(f"working directory path contains whitespace: {worktree}")
     objective = (attempt_dir / "objective.txt").read_text(encoding="utf-8")
-    for abs_path in ABSOLUTE_PATH.findall(objective):
-        named_counts[abs_path] = named_counts.get(abs_path, 0) + 1
-    named_keys: set[str] = set()
-    for abs_path, count in named_counts.items():
-        rel = _manifest_key(abs_path, worktree)
-        if rel is None or (rel != "." and rel not in manifest):
-            failures.append(f"objective names a non-manifest path: {abs_path}")
+    raw_counts: dict[str, int] = {}
+    for raw in ABSOLUTE_PATH.findall(objective):
+        raw_counts[raw] = raw_counts.get(raw, 0) + 1
+    named_counts: dict[str, int] = {}
+    keys: dict[str, str | None] = {}
+    for raw, count in raw_counts.items():
+        token, key = _resolve_token(raw, worktree, manifest)
+        named_counts[token] = named_counts.get(token, 0) + count
+        keys[token] = key
+    key_counts: dict[str, int] = {}
+    for token, key in keys.items():
+        if key is not None:
+            key_counts[key] = key_counts.get(key, 0) + named_counts[token]
+    judged: set[str] = set()
+    for token, key in keys.items():
+        if key is None:
+            failures.append(f"objective names a non-manifest path: {token}")
             continue
-        if rel == ".":
+        if key in judged:
+            continue
+        judged.add(key)
+        count = key_counts[key]
+        if key == ".":
             if count != 1:
                 failures.append(
                     f"objective names the working directory {count} times (expected once)"
                 )
         elif count != 1:
-            failures.append(f"objective names {rel} {count} times (expected once)")
-        named_keys.add(rel)
+            failures.append(f"objective names {key} {count} times (expected once)")
     for rel in sorted(manifest):
-        if rel not in named_keys:
+        if rel not in key_counts:
             failures.append(f"manifest path not named in objective: {rel}")
     return failures, named_counts
 
@@ -237,6 +324,9 @@ def run_preflight(attempt_dir: Path, worktree: Path, expected_head: str) -> Pref
         failures.extend(check_identity(worktree, expected_head))
     except CHECK_ERRORS as exc:
         failures.append(f"repository identity could not be checked: {exc}")
+        return PreflightReport(
+            worktree, head, shallow, read_paths, edit_paths, named_counts, blobs, failures
+        )
     try:
         scope = json.loads((attempt_dir / "scope.json").read_text(encoding="utf-8"))
         scope_failures, read_paths, edit_paths = check_scope(scope)
@@ -271,7 +361,7 @@ def format_report(report: PreflightReport) -> str:
         f"objective names {len(report.named_counts)} paths",
     ]
     for rel, blob in report.blobs.items():
-        lines.append(f"  {blob[:40]:42} {rel}")
+        lines.append(f"  {blob:42} {rel}")
     if report.failures:
         lines.append("PREFLIGHT FAIL")
         lines.extend(f"  - {item}" for item in report.failures)
