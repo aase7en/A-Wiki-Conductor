@@ -147,13 +147,15 @@ compute budget. Accepted Issue #537 changes claimed continuity capacity only
 Truthful pass-through (protocol section 3 "One admitted multi-phase Goal"): both
 markers come from the classifier's verdict over the whole frontier, never from
 one lane's own state. Pass through `NO_INDEPENDENT_READY_WORK` only when that
-verdict carries it (idle capacity exceeds the independent READY candidates); a
-lane with independent READY work that is not being dispatched passes through
-`AUTO_REFILL_REQUIRED`. A lane that is dependency-blocked names its blocker; its
-blocked state alone never yields `NO_INDEPENDENT_READY_WORK`. Until an
-executable auto-refill (Issue #549) is accepted and deployed,
-`AUTO_REFILL_REQUIRED` is a truthful report to the integrator, never a claim of
-unattended or 24-hour continuation.
+verdict carries it: idle capacity in either lane kind exceeds that kind's
+independent READY candidates. Pass through `AUTO_REFILL_REQUIRED` only when that
+verdict carries it: an `A_FASTER_ACTIVE` receipt, idle capacity that independent
+READY candidates can fill, `QUOTA_AVAILABLE` and a ready GLM route; any other
+verdict passes through its typed blocker instead. One verdict may carry both
+markers. A lane that is dependency-blocked names its blocker; its blocked state
+alone never yields `NO_INDEPENDENT_READY_WORK`. Until an executable auto-refill
+(Issue #549) is accepted and deployed, `AUTO_REFILL_REQUIRED` is a truthful
+report to the integrator, never a claim of unattended or 24-hour continuation.
 
 ### Activation receipt — tasking vs explanation
 
