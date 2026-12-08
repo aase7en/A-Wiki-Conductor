@@ -13,6 +13,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterator
 
 import pytest
@@ -85,6 +86,7 @@ class _Repo:
     attempt: Path
     head: str
     receipts: list[Path] = field(default_factory=list)
+    processes: list[dict] = field(default_factory=list)
 
     @property
     def receipt(self) -> Path:
@@ -174,12 +176,57 @@ def _stop(receipt: Path) -> None:
         _reap(int(wrapper["pid"]))
 
 
+def _await_state(repo: _Repo, state: str) -> dict:
+    """Return the receipt once it has the given state; fail after 10 seconds."""
+    deadline = time.monotonic() + 10.0
+    while True:
+        try:
+            receipt = launch.read_receipt(repo.receipt)
+        except ValueError:
+            receipt = None
+        if receipt is not None and receipt.get("state") == state:
+            return receipt
+        if time.monotonic() >= deadline:
+            pytest.fail(f"the receipt never reached the state {state}")
+        time.sleep(0.02)
+
+
+def _gone(pid: int) -> bool:
+    """Tell whether the wrapper has ended, collecting it when it is a child of this process."""
+    if sys.platform != "win32":
+        try:
+            ended, _ = os.waitpid(pid, os.WNOHANG)
+        except OSError:
+            ended = 0
+        if ended == pid:
+            return True
+    return launch.observe_identity(pid) is None
+
+
+def _stop_processes(entries: list[dict]) -> None:
+    """End processes a test registered by identity, when their receipt is gone."""
+    if sys.platform == "win32":
+        for entry in reversed(entries):
+            if _is_recorded(entry):
+                subprocess.run(
+                    ["taskkill", "/PID", str(entry["pid"]), "/T", "/F"],
+                    check=False,
+                    capture_output=True,
+                )
+        return
+    for entry in entries:
+        if _is_recorded(entry):
+            os.kill(entry["pid"], signal.SIGTERM)
+        _reap(int(entry["pid"]))
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Iterator[_Repo]:
     made = _make_repo(tmp_path)
     yield made
     for receipt in made.receipts:
         _stop(receipt)
+    _stop_processes(made.processes)
 
 
 def test_start_returns_promptly_and_writes_the_receipt(
@@ -663,3 +710,64 @@ def test_second_start_cannot_claim_a_claimed_directory(
     assert code == 3
     assert out.strip() == "LANE_REFUSED receipt exists"
     assert repo.receipt.read_text(encoding="utf-8") == placeholder
+
+
+def test_start_removes_the_receipt_when_its_write_fails_after_the_spawn(
+    repo: _Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(path: Path, receipt: dict) -> None:
+        raise OSError("the receipt cannot be written")
+
+    def spawn(wrapper_argv: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(pid=os.getpid())
+
+    monkeypatch.setattr(launch, "write_receipt", fail)
+    monkeypatch.setattr(launch, "spawn_wrapper", spawn)
+    code = launch.main([*repo.start(), "--", *_child("pass")])
+    out = capsys.readouterr().out
+    assert code == 3
+    expected = f"LANE_REFUSED receipt not written; wrapper {os.getpid()} exits on its own"
+    assert out.strip() == expected
+    assert not repo.receipt.exists()
+    assert [path.name for path in repo.attempt.iterdir()] == ["pointer.md"]
+
+
+def test_wrapper_stops_writing_when_the_receipt_no_longer_names_it(
+    repo: _Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _launch(repo, *_sleep(3)) == 0
+    capsys.readouterr()
+    receipt = _await_state(repo, "RUNNING")
+    wrapper = dict(receipt["wrapper"])
+    child = dict(receipt["child"])
+    repo.processes.append(child)
+    repo.processes.append(wrapper)
+    repo.receipt.unlink()
+    deadline = time.monotonic() + 15.0
+    while not _gone(wrapper["pid"]) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _gone(wrapper["pid"])
+    assert not repo.receipt.exists()
+    assert (repo.attempt / "child-stdout.log").exists()
+    assert (repo.attempt / "child-stderr.log").exists()
+
+
+def test_null_creation_time_never_answers_running(tmp_path: Path) -> None:
+    attempt = tmp_path / "null-created"
+    _hand_receipt(attempt, os.getpid(), None)
+    receipt = launch.read_receipt(attempt / RECEIPT)
+    assert launch.lane_state(receipt, None) == ("UNKNOWN", None)
+
+
+def test_still_owns_needs_pid_and_token(tmp_path: Path) -> None:
+    token = "a" * 32
+    attempt = tmp_path / "owned"
+    _hand_receipt(attempt, os.getpid(), None, token=token)
+    path = attempt / RECEIPT
+    assert launch.still_owns(path, token) is True
+    assert launch.still_owns(path, "b" * 32) is False
+    other = {**launch.read_receipt(path), "wrapper": {"pid": os.getppid()}}
+    path.write_text(json.dumps(other), encoding="utf-8")
+    assert launch.still_owns(path, token) is False
+    missing = tmp_path / "missing" / RECEIPT
+    assert launch.still_owns(missing, token) is False

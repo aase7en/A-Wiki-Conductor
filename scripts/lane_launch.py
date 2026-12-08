@@ -14,9 +14,12 @@ that started it, and returns at once. It claims the receipt path
 <attempt-dir>/launch-receipt.json before any process exists (a file, not a lane
 claim), so a second start on the same attempt directory is refused. The wrapper
 acts only on a receipt that names it: its own PID and the token that start made.
-The receipt is the record later commands read. The child's output is appended to
-<attempt-dir>/child-stdout.log and child-stderr.log. The script writes only inside
-the attempt directory and never in the work tree.
+Before every write it checks that the receipt on disk still names it. Once it does
+not, the wrapper writes nothing more for the rest of its life: it still waits for
+its child and exits with the child's return code. The receipt is the record later
+commands read. The child's output is appended to <attempt-dir>/child-stdout.log
+and child-stderr.log. The script writes only inside the attempt directory and
+never in the work tree.
 
 The state field of the receipt is descriptive. The state answers come from the
 exit code and the spawn error in the receipt and from what the operating system
@@ -28,7 +31,9 @@ depends on the zone on POSIX.
 status answers RUNNING, EXITED or UNKNOWN. wait is bounded: a timeout is reported
 as recovery required and nothing is killed. reconcile prints one JSON object,
 then the status line. The labels it reports are candidates for the orchestrator
-and never evidence of anything.
+and never evidence of anything. Of the three labels, only PROVIDER_STREAM_ERROR
+records a line that shows an error; RATE_LIMITED_CANDIDATE and
+QUOTA_EXHAUSTED_CANDIDATE are candidates that the orchestrator checks.
 
 status returns 0 when the lane exited with code 0, 1 when it exited with another
 code or with a spawn error, 2 while it runs, 3 when its state is unknown or the
@@ -56,7 +61,9 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -242,21 +249,26 @@ def _fsync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
-def write_receipt(path: Path, receipt: dict) -> None:
-    """Write the receipt whole and atomically: a temporary file, then os.replace.
-
-    The replace is retried for a short while because Windows refuses it while
-    another process has the receipt open for reading.
-    """
-    path = Path(path)
-    temporary = path.with_name(path.name + ".tmp")
-    with open(temporary, "wb") as handle:
+def _fill_temporary(descriptor: int, receipt: dict) -> None:
+    """Write and flush the receipt into the open temporary file."""
+    if hasattr(os, "fchmod"):
+        os.fchmod(descriptor, 0o644)
+    try:
+        handle = os.fdopen(descriptor, "wb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with handle:
         handle.write(_receipt_bytes(receipt))
         handle.flush()
         try:
             os.fsync(handle.fileno())
         except OSError:
             pass
+
+
+def _replace_with_retry(temporary: Path, path: Path) -> None:
+    """Move the temporary file onto the receipt, retrying while Windows refuses."""
     for attempt in range(REPLACE_ATTEMPTS):
         try:
             os.replace(temporary, path)
@@ -267,6 +279,24 @@ def write_receipt(path: Path, receipt: dict) -> None:
         else:
             _fsync_directory(path.parent)
             return
+
+
+def write_receipt(path: Path, receipt: dict) -> None:
+    """Write the receipt whole and atomically: a temporary file, then os.replace.
+
+    Every write uses a temporary file of its own, so two writers never share
+    one. The replace is retried for a short while because Windows refuses it
+    while another process has the receipt open for reading.
+    """
+    path = Path(path)
+    descriptor, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    temporary = Path(name)
+    try:
+        _fill_temporary(descriptor, receipt)
+        _replace_with_retry(temporary, path)
+    except BaseException:
+        _remove_quietly(temporary)
+        raise
 
 
 def _now_ms() -> int:
@@ -290,8 +320,8 @@ def _claim_receipt(path: Path, receipt: dict) -> None:
     """
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     descriptor = os.open(path, flags, 0o644)
-    handle = os.fdopen(descriptor, "wb")
     try:
+        handle = os.fdopen(descriptor, "wb")
         with handle:
             handle.write(_receipt_bytes(receipt))
     except BaseException:
@@ -407,6 +437,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     try:
         write_receipt(receipt_file, receipt)
     except (OSError, ValueError):
+        _remove_quietly(receipt_file)
         shown = f"receipt not written; wrapper {wrapper.pid} exits on its own"
         print(f"LANE_REFUSED {shown}")
         return REFUSED_CODE
@@ -424,6 +455,15 @@ def _names_this_wrapper(receipt: dict, token: str) -> bool:
     if not isinstance(wrapper, dict) or wrapper.get("pid") != os.getpid():
         return False
     return receipt.get("token") == token
+
+
+def still_owns(receipt_path: Path, token: str) -> bool:
+    """Tell whether the receipt on disk still names this wrapper and carries the token."""
+    try:
+        receipt = read_receipt(receipt_path)
+    except Exception:
+        return False
+    return _names_this_wrapper(receipt, token)
 
 
 def _await_receipt(receipt_file: Path, token: str) -> dict | None:
@@ -445,30 +485,34 @@ def _await_receipt(receipt_file: Path, token: str) -> dict | None:
         time.sleep(RECEIPT_POLL_SECONDS)
 
 
-def _write_with_retry(receipt_file: Path, receipt: dict) -> bool:
-    """Write the receipt, retrying for a while; False when every attempt failed."""
+def _write_as_owner(receipt_file: Path, receipt: dict, token: str, retried: bool) -> bool:
+    """Write the receipt while it still names this wrapper; False once it does not."""
     deadline = time.monotonic() + WRITE_RETRY_FOR_SECONDS
     while True:
+        if not still_owns(receipt_file, token):
+            return False
         try:
             write_receipt(receipt_file, receipt)
             return True
         except (OSError, ValueError):
-            if time.monotonic() >= deadline:
-                return False
+            if not retried or time.monotonic() >= deadline:
+                return True
             time.sleep(WRITE_RETRY_SECONDS)
 
 
-def _record_spawn_error(receipt: dict, receipt_file: Path, error: Exception) -> int:
+def _record_spawn_error(
+    receipt: dict, write: Callable[[dict, bool], None], error: Exception
+) -> int:
     """Record that the child could not be started; the wrapper exits with 98."""
     receipt["state"] = EXITED
     receipt["exit_code"] = None
     receipt["spawn_error"] = type(error).__name__
     receipt["ended_epoch_ms"] = _now_ms()
-    _write_with_retry(receipt_file, receipt)
+    write(receipt, True)
     return WRAPPER_SPAWN_FAILED_CODE
 
 
-def _record_own_identity(receipt: dict, receipt_file: Path) -> None:
+def _record_own_identity(receipt: dict, write: Callable[[dict, bool], None]) -> None:
     """Record the wrapper's own identity when start could not observe it."""
     wrapper = receipt.get("wrapper")
     if not isinstance(wrapper, dict) or wrapper.get("created_epoch_ms") is not None:
@@ -477,10 +521,7 @@ def _record_own_identity(receipt: dict, receipt_file: Path) -> None:
     if identity["created_epoch_ms"] is None:
         return
     receipt["wrapper"] = {**wrapper, **identity}
-    try:
-        write_receipt(receipt_file, receipt)
-    except (OSError, ValueError):
-        pass
+    write(receipt, False)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -490,16 +531,24 @@ def cmd_run(args: argparse.Namespace) -> int:
     if receipt is None:
         return WRAPPER_NO_RECEIPT_CODE
     argv = _child_argv(args)
-    _record_own_identity(receipt, receipt_file)
+    owner = True
+
+    def write(receipt_dict: dict, retried: bool) -> None:
+        """Write while the receipt still names this wrapper; never again afterwards."""
+        nonlocal owner
+        if owner:
+            owner = _write_as_owner(receipt_file, receipt_dict, args.token, retried)
+
+    _record_own_identity(receipt, write)
     try:
         stdout_log = open(receipt_file.parent / STDOUT_NAME, "ab")
     except OSError as error:
-        return _record_spawn_error(receipt, receipt_file, error)
+        return _record_spawn_error(receipt, write, error)
     try:
         stderr_log = open(receipt_file.parent / STDERR_NAME, "ab")
     except OSError as error:
         stdout_log.close()
-        return _record_spawn_error(receipt, receipt_file, error)
+        return _record_spawn_error(receipt, write, error)
     options: dict = {}
     if sys.platform == "win32":
         options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -514,13 +563,10 @@ def cmd_run(args: argparse.Namespace) -> int:
                 **options,
             )
         except Exception as error:
-            return _record_spawn_error(receipt, receipt_file, error)
-        try:
-            receipt["child"] = _identity_fields(child.pid)
-            receipt["state"] = RUNNING
-            write_receipt(receipt_file, receipt)
-        except (OSError, ValueError):
-            pass
+            return _record_spawn_error(receipt, write, error)
+        receipt["child"] = _identity_fields(child.pid)
+        receipt["state"] = RUNNING
+        write(receipt, False)
         return_code = child.wait()
     finally:
         stdout_log.close()
@@ -528,7 +574,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     receipt["state"] = EXITED
     receipt["exit_code"] = return_code
     receipt["ended_epoch_ms"] = _now_ms()
-    _write_with_retry(receipt_file, receipt)
+    write(receipt, True)
     return return_code & 0xFF
 
 
@@ -567,19 +613,8 @@ def _show(value: int | None) -> str:
     return "-" if value is None else str(value)
 
 
-def _decide(receipt: dict, receipt_path: Path | None) -> tuple[dict, str, int | None]:
-    """Return the receipt to report from, the lane's state and its exit code."""
-    exit_code = _int_or_none(receipt.get("exit_code"))
-    if exit_code is not None or receipt.get("spawn_error") is not None:
-        return receipt, EXITED, exit_code
-    wrapper = receipt.get("wrapper")
-    wrapper = wrapper if isinstance(wrapper, dict) else {}
-    observed = observe_identity(wrapper.get("pid"))
-    gone = observed is None or (
-        observed.get("created_epoch_ms") != wrapper.get("created_epoch_ms")
-    )
-    if not gone:
-        return receipt, RUNNING, None
+def _after_loss(receipt: dict, receipt_path: Path | None) -> tuple[dict, str, int | None]:
+    """Read the receipt once more after the wrapper seems gone; only an exit changes it."""
     if receipt_path is None:
         return receipt, UNKNOWN, None
     try:
@@ -590,6 +625,25 @@ def _decide(receipt: dict, receipt_path: Path | None) -> tuple[dict, str, int | 
     if exit_code is not None or fresh.get("spawn_error") is not None:
         return fresh, EXITED, exit_code
     return receipt, UNKNOWN, None
+
+
+def _decide(receipt: dict, receipt_path: Path | None) -> tuple[dict, str, int | None]:
+    """Return the receipt to report from, the lane's state and its exit code.
+
+    A recorded creation time of null answers UNKNOWN, whatever the operating
+    system reports: a time that was never recorded cannot be equalled.
+    """
+    exit_code = _int_or_none(receipt.get("exit_code"))
+    if exit_code is not None or receipt.get("spawn_error") is not None:
+        return receipt, EXITED, exit_code
+    wrapper = receipt.get("wrapper")
+    wrapper = wrapper if isinstance(wrapper, dict) else {}
+    created = wrapper.get("created_epoch_ms")
+    if created is not None:
+        observed = observe_identity(wrapper.get("pid"))
+        if observed is not None and observed.get("created_epoch_ms") == created:
+            return receipt, RUNNING, None
+    return _after_loss(receipt, receipt_path)
 
 
 def lane_state(receipt: dict, receipt_path: Path | None = None) -> tuple[str, int | None]:
