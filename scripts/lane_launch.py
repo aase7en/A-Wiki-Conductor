@@ -5,38 +5,55 @@ Usage:
   python3 scripts/lane_launch.py status    --attempt-dir DIR
   python3 scripts/lane_launch.py wait      --attempt-dir DIR [--timeout SECONDS] [--poll SECONDS]
   python3 scripts/lane_launch.py reconcile --attempt-dir DIR [--stream PATH]
-  python3 scripts/lane_launch.py __run     --receipt PATH --worktree DIR -- ARGV...  (internal)
+  python3 scripts/lane_launch.py __run     --receipt PATH --worktree DIR --token TOKEN -- ARGV...
+
+The last command is the wrapper; callers do not run it themselves.
 
 start launches exactly the command it is given, once, detached from the tool call
-that started it, and returns at once. The receipt <attempt-dir>/launch-receipt.json
-is the record later commands read; an existing receipt is never overwritten. The
-child's output is appended to <attempt-dir>/child-stdout.log and child-stderr.log.
-The script writes only inside the attempt directory and never in the work tree.
+that started it, and returns at once. It claims the receipt path
+<attempt-dir>/launch-receipt.json before any process exists (a file, not a lane
+claim), so a second start on the same attempt directory is refused. The wrapper
+acts only on a receipt that names it: its own PID and the token that start made.
+The receipt is the record later commands read. The child's output is appended to
+<attempt-dir>/child-stdout.log and child-stderr.log. The script writes only inside
+the attempt directory and never in the work tree.
 
-status answers RUNNING, EXITED or UNKNOWN from the receipt and the operating system.
-The creation time observed for the wrapper's PID must equal the recorded one, so a
-reused PID is never taken for the wrapper. That time is observed with the zone pinned
-to UTC, because the package's observation depends on the zone on POSIX. wait is
-bounded: a timeout is reported as recovery required and nothing is killed. reconcile
-prints one JSON object, then the status line. The labels it reports are candidates for
-the orchestrator and never evidence of anything.
+The state field of the receipt is descriptive. The state answers come from the
+exit code and the spawn error in the receipt and from what the operating system
+reports about the wrapper. The creation time observed for the wrapper's PID must
+equal the recorded one, so a reused PID is never taken for the wrapper. That time
+is observed with the zone pinned to UTC, because the package's observation
+depends on the zone on POSIX.
 
-status returns 0 when the lane exited with code 0, 1 when it exited with another code
-or with a spawn error, 2 while it runs, 3 when its state is unknown and 4 when the
-receipt is missing or malformed. start returns 3 when it refuses. wait returns 5 on a
-timeout; wait and reconcile return the value status would return. The wrapper exits
-with 97 when no receipt appears, with 98 when the child cannot be started, otherwise
-with the child's return code.
+status answers RUNNING, EXITED or UNKNOWN. wait is bounded: a timeout is reported
+as recovery required and nothing is killed. reconcile prints one JSON object,
+then the status line. The labels it reports are candidates for the orchestrator
+and never evidence of anything.
 
-This launcher never relaunches, schedules, retries, queues, claims or leases anything,
-and it never kills anything.
+status returns 0 when the lane exited with code 0, 1 when it exited with another
+code or with a spawn error, 2 while it runs, 3 when its state is unknown or the
+receipt exists but cannot be read, and 4 when there is no receipt. start returns
+3 when it refuses. wait returns 5 on a timeout; wait and reconcile return the
+value status would return. The wrapper exits with 97 when no receipt names it,
+with 98 when the child cannot be started, otherwise with the child's return code.
+
+Two limits are recorded here. On Windows the wrapper is not detached from a job
+object that ends with its host, so a host that ends the job of each command takes
+the wrapper with it. The token travels on the wrapper's command line and is
+stored in the receipt in clear text, under runs/, like the command's arguments.
+
+This launcher never relaunches, schedules, retries, queues, claims a lane or
+leases anything, and it never signals the wrapper or the child.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
+import secrets
 import subprocess
 import sys
 import time
@@ -86,9 +103,16 @@ WRAPPER_SPAWN_FAILED_CODE = 98
 GIT_TIMEOUT_SECONDS = 30
 RECEIPT_POLL_SECONDS = 0.05
 RECEIPT_WAIT_SECONDS = 10.0
+RECEIPT_READ_RETRY_SECONDS = 0.05
 REPLACE_ATTEMPTS = 40
 REPLACE_RETRY_SECONDS = 0.025
+WRITE_RETRY_SECONDS = 0.1
+WRITE_RETRY_FOR_SECONDS = 5.0
+STREAM_CHUNK_BYTES = 1 << 20
+TOKEN_BYTES = 16
 LABEL_TEXT_LIMIT = 200
+UNKNOWN_LINE = f"LANE_STATE state={UNKNOWN}"
+QUOTA_WORD = re.compile(r"\bquota\b", re.IGNORECASE)
 GIT_REDIRECT_VARIABLES = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
@@ -165,8 +189,8 @@ def argv_digest(argv: list[str]) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def read_receipt(path: Path) -> dict:
-    """Return the receipt; ValueError when it is missing or is not a JSON object."""
+def _read_receipt_once(path: Path) -> dict:
+    """Read and parse the receipt once; ValueError when that is not possible."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="surrogatepass")
     except (OSError, ValueError) as error:
@@ -180,6 +204,44 @@ def read_receipt(path: Path) -> dict:
     return receipt
 
 
+def read_receipt(path: Path) -> dict:
+    """Return the receipt; ValueError when it is missing or is not a JSON object.
+
+    A file that exists but cannot be read or parsed at that moment is read once
+    more after a short pause, because it may be in the middle of being replaced.
+    """
+    path = Path(path)
+    try:
+        return _read_receipt_once(path)
+    except ValueError:
+        if not path.exists():
+            raise
+    time.sleep(RECEIPT_READ_RETRY_SECONDS)
+    return _read_receipt_once(path)
+
+
+def _receipt_bytes(receipt: dict) -> bytes:
+    """Return the receipt as the bytes that are written to disk."""
+    text = json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"
+    return text.encode("utf-8", "surrogatepass")
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Flush the directory entry of the receipt on POSIX; every error is ignored."""
+    if os.name != "posix":
+        return
+    try:
+        descriptor = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def write_receipt(path: Path, receipt: dict) -> None:
     """Write the receipt whole and atomically: a temporary file, then os.replace.
 
@@ -188,11 +250,8 @@ def write_receipt(path: Path, receipt: dict) -> None:
     """
     path = Path(path)
     temporary = path.with_name(path.name + ".tmp")
-    payload = (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode(
-        "utf-8", "surrogatepass"
-    )
     with open(temporary, "wb") as handle:
-        handle.write(payload)
+        handle.write(_receipt_bytes(receipt))
         handle.flush()
         try:
             os.fsync(handle.fileno())
@@ -201,16 +260,58 @@ def write_receipt(path: Path, receipt: dict) -> None:
     for attempt in range(REPLACE_ATTEMPTS):
         try:
             os.replace(temporary, path)
-            return
         except OSError:
             if attempt == REPLACE_ATTEMPTS - 1:
                 raise
             time.sleep(REPLACE_RETRY_SECONDS)
+        else:
+            _fsync_directory(path.parent)
+            return
 
 
 def _now_ms() -> int:
     """Return the current time in milliseconds since the epoch."""
     return time.time_ns() // 1_000_000
+
+
+def _remove_quietly(path: Path) -> None:
+    """Remove a file, ignoring every error."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _claim_receipt(path: Path, receipt: dict) -> None:
+    """Create the receipt exclusively and write the placeholder into it at once.
+
+    FileExistsError means that a receipt is already there. When the file cannot
+    be created or written, nothing is left behind and the error is raised.
+    """
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags, 0o644)
+    handle = os.fdopen(descriptor, "wb")
+    try:
+        with handle:
+            handle.write(_receipt_bytes(receipt))
+    except BaseException:
+        _remove_quietly(path)
+        raise
+
+
+def _identity_fields(pid: int) -> dict:
+    """Return the recorded identity of a process; nulls when it cannot be seen."""
+    try:
+        observed = observe_identity(pid)
+    except Exception:
+        observed = None
+    created = observed.get("created_epoch_ms") if observed else None
+    executable = observed.get("executable") if observed else None
+    if isinstance(created, bool) or not isinstance(created, int):
+        created = None
+    if not isinstance(executable, str) or not executable:
+        executable = None
+    return {"pid": pid, "created_epoch_ms": created, "executable": executable}
 
 
 def _child_argv(args: argparse.Namespace) -> list[str]:
@@ -242,31 +343,20 @@ def spawn_wrapper(wrapper_argv: list[str]) -> subprocess.Popen:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
-    """Launch the wrapper once, write the first receipt and return at once."""
-    attempt_dir = Path(args.attempt_dir)
+    """Claim the attempt directory, launch the wrapper once and return at once."""
+    attempt_dir = Path(args.attempt_dir).resolve()
     if not attempt_dir.is_dir():
         print("LANE_REFUSED attempt directory is missing or is not a directory")
         return REFUSED_CODE
-    receipt_file = receipt_path(attempt_dir)
-    if receipt_file.exists():
-        print("LANE_REFUSED receipt exists")
+    worktree = Path(args.worktree).resolve()
+    if not worktree.is_dir():
+        print("LANE_REFUSED work tree is missing or is not a directory")
         return REFUSED_CODE
     argv = _child_argv(args)
     if not argv:
         print("LANE_REFUSED no command was given")
         return REFUSED_CODE
-    worktree = Path(os.path.abspath(str(args.worktree)))
-    wrapper_argv = [
-        sys.executable,
-        str(Path(__file__).resolve()),
-        "__run",
-        "--receipt",
-        str(receipt_file),
-        "--worktree",
-        str(worktree),
-        "--",
-        *argv,
-    ]
+    token = secrets.token_hex(TOKEN_BYTES)
     receipt = {
         "schema": SCHEMA,
         "run_id": recover_run_id(attempt_dir),
@@ -275,41 +365,97 @@ def cmd_start(args: argparse.Namespace) -> int:
         "argv": argv,
         "argv_digest": argv_digest(argv),
         "started_epoch_ms": _now_ms(),
-        "wrapper": {"pid": 0, "created_epoch_ms": None},
+        "token": token,
+        "wrapper": None,
         "child": None,
         "state": STARTING,
         "exit_code": None,
         "ended_epoch_ms": None,
         "spawn_error": None,
     }
+    receipt_file = receipt_path(attempt_dir)
+    try:
+        _claim_receipt(receipt_file, receipt)
+    except FileExistsError:
+        print("LANE_REFUSED receipt exists")
+        return REFUSED_CODE
+    except OSError as error:
+        print(f"LANE_REFUSED receipt not claimed: {type(error).__name__}")
+        return REFUSED_CODE
+    wrapper_argv = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "__run",
+        "--receipt",
+        str(receipt_file),
+        "--worktree",
+        str(worktree),
+        "--token",
+        token,
+        "--",
+        *argv,
+    ]
     try:
         wrapper = spawn_wrapper(wrapper_argv)
     except (OSError, ValueError) as error:
+        _remove_quietly(receipt_file)
         print(f"LANE_REFUSED {type(error).__name__}")
         return REFUSED_CODE
-    observed = observe_identity(wrapper.pid)
-    created = observed.get("created_epoch_ms") if observed else None
-    receipt["wrapper"] = {"pid": wrapper.pid, "created_epoch_ms": created}
+    identity = _identity_fields(wrapper.pid)
+    observed = identity["created_epoch_ms"] is not None
+    receipt["wrapper"] = identity
     try:
         write_receipt(receipt_file, receipt)
-    except (OSError, ValueError) as error:
-        print(f"LANE_REFUSED {type(error).__name__}")
+    except (OSError, ValueError):
+        shown = f"receipt not written; wrapper {wrapper.pid} exits on its own"
+        print(f"LANE_REFUSED {shown}")
         return REFUSED_CODE
-    print(f"LANE_START wrapper_pid={wrapper.pid} receipt={receipt_file}")
+    seen = 1 if observed else 0
+    print(
+        f"LANE_START wrapper_pid={wrapper.pid} wrapper_observed={seen}"
+        f' receipt="{receipt_file}"'
+    )
     return 0
 
 
-def _await_receipt(receipt_file: Path) -> dict | None:
-    """Return the receipt once it exists and parses; None after the time limit."""
+def _names_this_wrapper(receipt: dict, token: str) -> bool:
+    """Tell whether the receipt names this process as its wrapper and carries the token."""
+    wrapper = receipt.get("wrapper")
+    if not isinstance(wrapper, dict) or wrapper.get("pid") != os.getpid():
+        return False
+    return receipt.get("token") == token
+
+
+def _await_receipt(receipt_file: Path, token: str) -> dict | None:
+    """Return the receipt once it names this wrapper; None after the time limit.
+
+    A file that is there but does not yet name this wrapper counts as not there
+    yet; only the time limit ends the wait.
+    """
     deadline = time.monotonic() + RECEIPT_WAIT_SECONDS
     while True:
         try:
-            return read_receipt(receipt_file)
+            receipt = read_receipt(receipt_file)
         except ValueError:
-            pass
+            receipt = None
+        if receipt is not None and _names_this_wrapper(receipt, token):
+            return receipt
         if time.monotonic() >= deadline:
             return None
         time.sleep(RECEIPT_POLL_SECONDS)
+
+
+def _write_with_retry(receipt_file: Path, receipt: dict) -> bool:
+    """Write the receipt, retrying for a while; False when every attempt failed."""
+    deadline = time.monotonic() + WRITE_RETRY_FOR_SECONDS
+    while True:
+        try:
+            write_receipt(receipt_file, receipt)
+            return True
+        except (OSError, ValueError):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(WRITE_RETRY_SECONDS)
 
 
 def _record_spawn_error(receipt: dict, receipt_file: Path, error: Exception) -> int:
@@ -318,22 +464,45 @@ def _record_spawn_error(receipt: dict, receipt_file: Path, error: Exception) -> 
     receipt["exit_code"] = None
     receipt["spawn_error"] = type(error).__name__
     receipt["ended_epoch_ms"] = _now_ms()
-    write_receipt(receipt_file, receipt)
+    _write_with_retry(receipt_file, receipt)
     return WRAPPER_SPAWN_FAILED_CODE
 
 
+def _record_own_identity(receipt: dict, receipt_file: Path) -> None:
+    """Record the wrapper's own identity when start could not observe it."""
+    wrapper = receipt.get("wrapper")
+    if not isinstance(wrapper, dict) or wrapper.get("created_epoch_ms") is not None:
+        return
+    identity = _identity_fields(os.getpid())
+    if identity["created_epoch_ms"] is None:
+        return
+    receipt["wrapper"] = {**wrapper, **identity}
+    try:
+        write_receipt(receipt_file, receipt)
+    except (OSError, ValueError):
+        pass
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    """The wrapper: wait for the receipt, start the child once, record its exit."""
+    """The wrapper: wait for a receipt that names it, start the child once, record."""
     receipt_file = Path(args.receipt)
-    receipt = _await_receipt(receipt_file)
+    receipt = _await_receipt(receipt_file, args.token)
     if receipt is None:
         return WRAPPER_NO_RECEIPT_CODE
     argv = _child_argv(args)
+    _record_own_identity(receipt, receipt_file)
     try:
         stdout_log = open(receipt_file.parent / STDOUT_NAME, "ab")
-        stderr_log = open(receipt_file.parent / STDERR_NAME, "ab")
     except OSError as error:
         return _record_spawn_error(receipt, receipt_file, error)
+    try:
+        stderr_log = open(receipt_file.parent / STDERR_NAME, "ab")
+    except OSError as error:
+        stdout_log.close()
+        return _record_spawn_error(receipt, receipt_file, error)
+    options: dict = {}
+    if sys.platform == "win32":
+        options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         try:
             child = subprocess.Popen(
@@ -342,14 +511,16 @@ def cmd_run(args: argparse.Namespace) -> int:
                 stdin=subprocess.DEVNULL,
                 stdout=stdout_log,
                 stderr=stderr_log,
+                **options,
             )
         except Exception as error:
             return _record_spawn_error(receipt, receipt_file, error)
-        observed = observe_identity(child.pid)
-        created = observed.get("created_epoch_ms") if observed else None
-        receipt["child"] = {"pid": child.pid, "created_epoch_ms": created}
-        receipt["state"] = RUNNING
-        write_receipt(receipt_file, receipt)
+        try:
+            receipt["child"] = _identity_fields(child.pid)
+            receipt["state"] = RUNNING
+            write_receipt(receipt_file, receipt)
+        except (OSError, ValueError):
+            pass
         return_code = child.wait()
     finally:
         stdout_log.close()
@@ -357,7 +528,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     receipt["state"] = EXITED
     receipt["exit_code"] = return_code
     receipt["ended_epoch_ms"] = _now_ms()
-    write_receipt(receipt_file, receipt)
+    _write_with_retry(receipt_file, receipt)
     return return_code & 0xFF
 
 
@@ -375,7 +546,7 @@ def error_labels(text: str) -> list[dict]:
             found.append(LABEL_STREAM_ERROR)
         if "[1302]" in line or "Rate limit reached" in line:
             found.append(LABEL_RATE_LIMITED)
-        if "โควตา" in line or "quota" in line.lower():
+        if "โควตา" in line or QUOTA_WORD.search(line):
             found.append(LABEL_QUOTA)
         for name in found:
             labels.append(
@@ -396,18 +567,40 @@ def _show(value: int | None) -> str:
     return "-" if value is None else str(value)
 
 
-def lane_state(receipt: dict) -> tuple[str, int | None]:
-    """Return the lane's state and its exit code, from the receipt and the system."""
+def _decide(receipt: dict, receipt_path: Path | None) -> tuple[dict, str, int | None]:
+    """Return the receipt to report from, the lane's state and its exit code."""
     exit_code = _int_or_none(receipt.get("exit_code"))
     if exit_code is not None or receipt.get("spawn_error") is not None:
-        return EXITED, exit_code
+        return receipt, EXITED, exit_code
     wrapper = receipt.get("wrapper")
     wrapper = wrapper if isinstance(wrapper, dict) else {}
     observed = observe_identity(wrapper.get("pid"))
-    created = observed.get("created_epoch_ms") if observed else None
-    if observed is None or created != wrapper.get("created_epoch_ms"):
-        return UNKNOWN, None
-    return RUNNING, None
+    gone = observed is None or (
+        observed.get("created_epoch_ms") != wrapper.get("created_epoch_ms")
+    )
+    if not gone:
+        return receipt, RUNNING, None
+    if receipt_path is None:
+        return receipt, UNKNOWN, None
+    try:
+        fresh = read_receipt(receipt_path)
+    except ValueError:
+        return receipt, UNKNOWN, None
+    exit_code = _int_or_none(fresh.get("exit_code"))
+    if exit_code is not None or fresh.get("spawn_error") is not None:
+        return fresh, EXITED, exit_code
+    return receipt, UNKNOWN, None
+
+
+def lane_state(receipt: dict, receipt_path: Path | None = None) -> tuple[str, int | None]:
+    """Return the lane's state and its exit code, from the receipt and the system.
+
+    When the operating system says that the wrapper is gone, or that its PID is
+    another process now, the receipt is read once more before the answer UNKNOWN:
+    the wrapper may have recorded its exit after the first read.
+    """
+    _, state, exit_code = _decide(receipt, receipt_path)
+    return state, exit_code
 
 
 def format_state(receipt: dict, state: str) -> str:
@@ -435,26 +628,51 @@ def _return_code(receipt: dict, state: str, exit_code: int | None) -> int:
     return UNKNOWN_CODE
 
 
-def _status_line(receipt: dict) -> tuple[str, int]:
-    """Return the status line of a receipt and the exit status it calls for."""
-    state, exit_code = lane_state(receipt)
-    return format_state(receipt, state), _return_code(receipt, state, exit_code)
+def _report(receipt: dict, receipt_file: Path) -> tuple[str, int, dict, str]:
+    """Return the status line, its exit status, the receipt and the state."""
+    receipt, state, exit_code = _decide(receipt, receipt_file)
+    line = format_state(receipt, state)
+    return line, _return_code(receipt, state, exit_code), receipt, state
 
 
-def _polled_status(attempt_dir: Path) -> tuple[str, int]:
-    """Return the status line and exit status; a missing receipt is reported as such."""
+def _judge(receipt_file: Path) -> tuple[str, int, dict | None, str | None]:
+    """Return the status line, its exit status, the receipt and the state.
+
+    NO_RECEIPT is answered only when the file does not exist; a file that exists
+    but cannot be read is answered as UNKNOWN. The receipt and the state are None
+    in both cases.
+    """
     try:
-        receipt = read_receipt(receipt_path(attempt_dir))
+        receipt = read_receipt(receipt_file)
     except ValueError:
-        return NO_RECEIPT_LINE, NO_RECEIPT_CODE
-    return _status_line(receipt)
+        if not receipt_file.exists():
+            return NO_RECEIPT_LINE, NO_RECEIPT_CODE, None, None
+        return UNKNOWN_LINE, UNKNOWN_CODE, None, None
+    return _report(receipt, receipt_file)
+
+
+def _polled_status(receipt_file: Path) -> tuple[str, int]:
+    """Return the status line and exit status of one attempt directory."""
+    line, code, _, _ = _judge(receipt_file)
+    return line, code
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     """Print the state of the lane, or that there is no receipt."""
-    line, code = _polled_status(args.attempt_dir)
+    line, code = _polled_status(receipt_path(args.attempt_dir))
     print(line)
     return code
+
+
+def _seconds(text: str) -> float:
+    """Convert a number of seconds for argparse; only a finite number above zero passes."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a finite number above zero")
+    return value
 
 
 def _seconds_text(value: float) -> str:
@@ -465,10 +683,11 @@ def _seconds_text(value: float) -> str:
 
 def cmd_wait(args: argparse.Namespace) -> int:
     """Poll the status until the lane is EXITED or UNKNOWN, or the timeout passes."""
+    receipt_file = receipt_path(args.attempt_dir)
     deadline = time.monotonic() + args.timeout
-    poll = max(float(args.poll), RECEIPT_POLL_SECONDS)
+    poll = max(args.poll, RECEIPT_POLL_SECONDS)
     while True:
-        line, code = _polled_status(args.attempt_dir)
+        line, code = _polled_status(receipt_file)
         if code != RUNNING_CODE:
             print(line)
             return code
@@ -480,8 +699,26 @@ def cmd_wait(args: argparse.Namespace) -> int:
         time.sleep(min(poll, remaining))
 
 
+def _count_lines(path: Path) -> int:
+    """Count the lines of a file in chunks; a last line without a newline counts."""
+    lines = 0
+    ended = True
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(STREAM_CHUNK_BYTES)
+            if not chunk:
+                break
+            lines += chunk.count(b"\n")
+            ended = chunk.endswith(b"\n")
+    return lines + (0 if ended else 1)
+
+
 def _stream_report(path: Path | None) -> dict | None:
-    """Return the size, the line count and the modification time of the stream."""
+    """Return the size, the line count and the modification time of the stream.
+
+    Size and modification time come from one stat of the file, and the lines are
+    counted in chunks, so a large event stream is never held in memory whole.
+    """
     if path is None:
         return None
     report: dict = {
@@ -492,11 +729,16 @@ def _stream_report(path: Path | None) -> dict | None:
         "last_modified_epoch_ms": None,
     }
     try:
-        data = Path(path).read_bytes()
-        report["last_modified_epoch_ms"] = os.stat(path).st_mtime_ns // 1_000_000
+        status = os.stat(path)
+        lines = _count_lines(path)
     except OSError:
         return report
-    report.update(exists=True, size=len(data), lines=len(data.splitlines()))
+    report.update(
+        exists=True,
+        size=status.st_size,
+        lines=lines,
+        last_modified_epoch_ms=status.st_mtime_ns // 1_000_000,
+    )
     return report
 
 
@@ -510,11 +752,11 @@ def _stderr_labels(attempt_dir: Path) -> list[dict]:
     return error_labels(data.decode("utf-8", errors="replace"))
 
 
-def _git_status_lines(worktree: Path) -> list[str]:
-    """Return the lines of git status --porcelain, or none when git fails."""
+def _git_status_lines(worktree: Path) -> list[str] | None:
+    """Return the lines of git status --porcelain; None when git fails."""
     output = _git(worktree, "status", "--porcelain")
     if output is None:
-        return []
+        return None
     return [line for line in output.splitlines() if line]
 
 
@@ -522,16 +764,14 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     """Print the lane's summary as one JSON object, then the status line.
 
     The state in the object is the state that status derives, so the object and
-    the line that follows it always agree.
+    the line that follows it always agree. Without a receipt, or with one that
+    cannot be read, only the status line is printed.
     """
-    try:
-        receipt = read_receipt(receipt_path(args.attempt_dir))
-    except ValueError:
-        print(NO_RECEIPT_LINE)
-        return NO_RECEIPT_CODE
-    state, exit_code = lane_state(receipt)
-    line = format_state(receipt, state)
-    code = _return_code(receipt, state, exit_code)
+    line, code, receipt, state = _judge(receipt_path(args.attempt_dir))
+    if receipt is None:
+        print(line)
+        return code
+    exit_code = _int_or_none(receipt.get("exit_code"))
     wrapper = receipt.get("wrapper")
     wrapper = wrapper if isinstance(wrapper, dict) else {}
     child = receipt.get("child")
@@ -540,7 +780,7 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     ended = _int_or_none(receipt.get("ended_epoch_ms"))
     duration = ended - started if started is not None and ended is not None else None
     worktree = receipt.get("worktree")
-    git_status: list[str] = []
+    git_status: list[str] | None = None
     if isinstance(worktree, str) and worktree:
         git_status = _git_status_lines(Path(worktree))
     report = {
@@ -584,8 +824,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     wait = commands.add_parser("wait", help="wait, bounded, until the lane exited")
     wait.add_argument("--attempt-dir", type=Path, required=True)
-    wait.add_argument("--timeout", type=float, default=3600.0)
-    wait.add_argument("--poll", type=float, default=2.0)
+    wait.add_argument("--timeout", type=_seconds, default=3600.0)
+    wait.add_argument("--poll", type=_seconds, default=2.0)
     wait.set_defaults(run=cmd_wait)
 
     reconcile = commands.add_parser("reconcile", help="print the summary and the state")
@@ -596,6 +836,7 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("__run", help="the wrapper; not for callers")
     run.add_argument("--receipt", type=Path, required=True)
     run.add_argument("--worktree", type=Path, required=True)
+    run.add_argument("--token", required=True)
     run.add_argument("argv", nargs=argparse.REMAINDER)
     run.set_defaults(run=cmd_run)
     return parser
