@@ -83,18 +83,11 @@ task, claim, provider, review, merge, completion, or memory authority.
    context mismatch fails closed as `CONTEXT_DRIFT`, blocks only that lane,
    and is reconciled before resume. Bound never implies mutation authority.
    Topology (`CONTROL_PLANE_ONLY` / `EXECUTION_SUBSTRATE_ONLY` /
-   `CROSS_REPO`) is defined only in
-   `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md`; projected here
-   without redefining: a `CROSS_REPO` freeze pins one exact-SHA
-   compatibility set `{AUTHORITY_REPO@SHA_AUTH, EXECUTION_REPO@SHA_EXEC}`
-   and any member head drift invalidates the set until re-pin and focused
-   review of the affected delta; WIP stays one global budget across set
-   members; and CROSS_REPO evidence/results fold to the AUTHORITY_REPO.
-   Windows process routing follows the durable no-console rule from the
-   same home: exact installed executable invoked directly; hidden
-   PowerShell only when unavoidable; background children launched with
-   `CREATE_NO_WINDOW`/`windowsHide`; exact-PID-only termination with
-   verified command identity; never change global shell settings.
+   `CROSS_REPO`), the exact-SHA compatibility-set freeze and its
+   AUTHORITY_REPO fold, the global WIP accounting across set members, and
+   the durable Windows no-console process routing rule are defined only in
+   `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` (section 1); apply that
+   home by reference instead of restating it here.
 3. CLASSIFY — classify R0/R1/R2/R3 per
    `docs/agent-collab/FAST_EXECUTION_PROTOCOL.md`; inventory candidate
    executors per `docs/agent-collab/CAPABILITY_MATRIX.md` and
@@ -122,26 +115,15 @@ task, claim, provider, review, merge, completion, or memory authority.
    no model identity grants authority. A separate qualified reviewer is still
    required wherever policy requires independent review.
 
-   The existing deterministic pre-dispatch guard owns CoinTH request
-   mechanics and classification; use
-   `docs/runbooks/cointh-glm-quota.md` for request/secret mechanics and the
-   current operator interpretation in Issue #564 for quota-state semantics.
-   Until the runbook owner reconciles it, Issue #564's correction supersedes
-   only the runbook's legacy stale-window and upstream-READY clauses. Resolve
-   credentials only through the approved secret source,
-   send them only as `x-api-key`, and never print or persist them. Make one
-   fresh quota GET immediately before each actual material GLM invocation.
-   The guard result is proxy/account evidence, not model selection or route
-   authorization. A complete valid positive tuple is `AVAILABLE` even when
-   `window_source=stale`; a valid zero balance is `EXHAUSTED`; malformed,
-   inconsistent, expired, transport/TLS, credential or non-200 results are
-   `UNKNOWN`. Do not add a separate upstream smoke probe before useful work;
-   the useful real request tests the exact route. Only explicit provider
-   throttle/reset evidence blocks that provider/model route until reset; do
-   not repeat quota/root-cause probes before reset absent material evidence.
-   HTTP 401/403 is auth/entitlement evidence, not quota exhaustion. Unknown or
-   exhausted GLM blocks only that route; continue independently eligible work.
-   A quota GET's observed token-counter behavior is not a billing guarantee.
+   CoinTH request/secret mechanics and quota-state semantics are defined
+   once in `docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` section 2A and
+   `docs/runbooks/cointh-glm-quota.md`; apply them by reference instead of
+   restating them here. Until the runbook owner reconciles it, Issue #564's
+   correction supersedes only the runbook's legacy stale-window and
+   upstream-READY clauses. Do not repeat quota/root-cause probes before reset
+   absent material evidence. Unknown or exhausted GLM blocks only that route;
+   continue independently eligible work. A quota GET's observed token-counter
+   behavior is not a billing guarantee.
 
    A-Audit results must reproduce the exact topology and repository bindings
    from deterministic task/claim/Git authorities. For `CONTROL_PLANE_ONLY`,
@@ -209,6 +191,18 @@ task, claim, provider, review, merge, completion, or memory authority.
    continue immediately under the chosen existing workflow. Stop only for a
    real blocker/approval gate/terminal state, or when the route hands work to
    a different executor that must run on another execution surface.
+   One admitted multi-phase Goal (Conductor lane packet): when the task
+   packet is one long native Goal with exact EDIT/READ paths, a
+   `NOT_IN_PACKET` list, ordered phases and per-phase checkpoints, the whole
+   admitted lane is the safe next step — no re-routing, path re-binding or
+   per-step/per-phase approval; checkpoint in-session at each phase
+   boundary. A denied read of a listed path is a typed `PERMISSION_DENIED`
+   scope blocker: record it, never reroute, retry or widen it, and continue
+   independent ready work. Admission and completion semantics are defined in
+   `docs/agent-collab/FAST_EXECUTION_PROTOCOL.md` section 3; this skill adds
+   no rule and no authority, and a phase handed to a different executor or
+   execution surface still ends this routing decision at that boundary. The
+   existing destructive and high-impact approval gates still apply.
 
 ## Authority floor
 

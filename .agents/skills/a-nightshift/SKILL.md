@@ -8,7 +8,8 @@ description: Overnight/operator-away continuation overlay for substantial A-Sund
 A-NightShift is a **thin overlay on the accepted A-FastTask + A-Faster
 stack**, not a second control plane. It keeps already-authorized work
 progressing overnight while the operator is away, and it stops the moment a
-human gate or safety boundary appears.
+human gate or safety boundary appears. It makes no 24-hour or
+unattended-endurance claim without evidence from a real run.
 
 Before using this overlay, read and obey:
 
@@ -69,6 +70,24 @@ RECOVER -> RECONCILE -> HARVEST before any new dispatch
 Only after that loop completes may new dispatch happen, through the normal
 A-FastTask pipeline fill under the same authorities.
 
+## Admitted work package (one multi-phase native Goal)
+
+The supervisor's own preferred work package is **one long multi-phase
+native Goal** — one objective listing its phases and exact file packet,
+kept in the same session until genuinely complete or a frozen stop gate
+appears — as `docs/agent-collab/FAST_EXECUTION_PROTOCOL.md` section 3
+("One admitted multi-phase Goal") defines it. Once the objective and file
+packet are admitted (explicit overlay invocation, accepted bases loaded,
+isolated worktree and candidate files named), phase-to-phase transitions
+need no new confirmation, and the `/goal` pointer is emitted once per
+activation ("Ephemeral per-run supervisor contract"), never one per
+micro-step, phase, file, or re-read. Lane fanout/refill and the WIP budget
+below are unchanged. How the supervisor runs that Goal — phase
+checkpoints in the `A_NIGHTSHIFT` receipt, scoped autonomy, wake and
+wait, typed scope blockers, and native completion handling — is defined
+once in the supervisor contract (`references/overnight-supervisor.md`);
+this overlay restates none of it.
+
 ## Global WIP
 
 The inherited A-Faster global budget is unchanged and never multiplied by
@@ -104,6 +123,11 @@ independent review lane of its own.
   requested by a GLM lane return to that lane, never to another JEV call. The
   bounded supervisor-side System-One advisory above is a flat decision seam,
   not an extra nesting level. No deeper nesting is introduced.
+
+Model and provider policy is defined by
+`docs/agent-collab/TOOL_AND_FAST_PATH_ROUTING.md` section 2A and
+`docs/runbooks/cointh-glm-quota.md`: a route the operator authorizes for one
+session is never a binding policy expansion here.
 
 ## Low-cost Codex supervisor
 
@@ -278,7 +302,8 @@ them verbatim in NightShift routing/receipt output. A-NightShift computes
 no second utilization authority and no parallel refill state machine;
 refill decisions stay with the accepted A-Faster semantics that emitted
 the markers. Until the accepted base exposes a marker, its value is
-recorded as `UNKNOWN`, never invented.
+recorded as `UNKNOWN`, never invented; never assert auto-refill (Issue
+#549) is live unless an accepted change exposes it.
 
 ## Quota gates
 
@@ -423,9 +448,10 @@ Windows uses `%TEMP%`/`%TMP%`; the canonical cross-platform rules live in
 1. materialize an ephemeral per-run copy of that canonical template, which
    is the canonical tracked source, substituting exact recovered run
    facts/paths per its substitution rules;
-2. emit a compact `/goal` pointer that tells the Codex supervisor to read
-   that exact ephemeral contract path and operate it verbatim — the pointer
-   carries the path, not a copy of the contract, and never secrets;
+2. emit one compact `/goal` pointer per activation that tells the Codex
+   supervisor to read that exact ephemeral contract path and operate it
+   verbatim — the pointer carries the path, not a copy of the contract,
+   and never secrets;
 3. record the exact ephemeral path (plus run id, selected supervisor
    profile, and stop state) in an A_NIGHTSHIFT receipt.
 
@@ -488,12 +514,12 @@ position, harvested/unharvested counts, quota freshness, stop gate (or
 `NONE`), cleanup state, and the exact next safe action — plus the active
 external-liveness classification when a dependency is non-terminal
 (`NIGHTSHIFT_STATE=WAITING_EXTERNAL` with `GOAL_TERMINAL=NO`,
-`CLEANUP_ALLOWED=NO`). When the accepted
-base exposes them, the receipt also carries the A-Faster utilization
-markers compactly and verbatim — `A_FASTER_ACTIVE` (implied `YES` after
-base activation succeeds), `FANOUT_TARGET`, `UNUSED_SAFE_CAPACITY`,
-`A_FASTER_UNDERUTILIZED`, `AUTO_REFILL_REQUIRED` — passed through from
-A-Faster, never recomputed by this overlay.
+`CLEANUP_ALLOWED=NO`). When the accepted base exposes them, the receipt also
+carries the A-Faster utilization markers compactly and verbatim —
+`A_FASTER_ACTIVE` (implied `YES` after base activation succeeds),
+`FANOUT_TARGET`, `UNUSED_SAFE_CAPACITY`, `A_FASTER_UNDERUTILIZED`,
+`AUTO_REFILL_REQUIRED` — passed through from A-Faster, never recomputed
+by this overlay.
 
 A-NightShift ends where its bases end: after routing/binding and overnight
 continuation state is durably checkpointed.

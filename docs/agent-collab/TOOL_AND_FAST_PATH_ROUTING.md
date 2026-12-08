@@ -34,7 +34,7 @@ These three are CORE. For every substantial project/engineering session, attempt
 - GitHub: refresh the target repo/default branch, relevant Issue/PR, exact remote SHA and CI/review/post-main evidence when material.
 - SunDay lanes: probe exposed lanes read-only first. Each lane carries an explicit execution-context binding (repo/worktree/branch/HEAD/claim) verified against its executor process/context; Worker 1..N is lane naming only and there is no mutable global Active Project. A context mismatch fails closed as `CONTEXT_DRIFT` and blocks only that lane.
 - Classify unavailable/busy/mismatched surfaces with the existing typed failure vocabulary. A failed tool blocks only dependent work.
-- Before any mutation, the normal repo/worktree/branch/HEAD/dirty/task/owner/claim/scope/non-overlap gate still applies.
+- Before any mutation, the normal mutation gate (`docs/agent-collab/COLLAB_PROTOCOL.md` section 2) still applies.
 
 The future SunDayMCP product may collapse this UX into one facade. The accepted pivot (WO-P1-247 / PR #332) keeps A-Sunday Conductor as the sole control plane with the SunDay Runtime as an execution substrate only; until that implementation is accepted these remain separate core surfaces and the same authority gates apply.
 
@@ -59,11 +59,11 @@ reports against Git, runtime, tests, claims and exact-SHA evidence, and
 retains final acceptance.
 
 This rule never expands WIP or allows overlapping writers. Lane roles are
-logical assignments, not extra lanes: with the default WIP only one
-independent read-only review lane may run at a time; other lanes stay standby
-or perform deterministic checks inside already-owned lanes/native-tool paths
-unless an active Work Order explicitly changes WIP. `1 MUTABLE HOTSPOT = 1
-MUTATION OWNER` remains binding.
+logical assignments, not extra lanes: only the independent read-only review
+lane capacity allowed by the WIP budget (`FAST_EXECUTION_PROTOCOL.md` section 8)
+may run at a time; other lanes stay standby or perform deterministic checks
+inside already-owned lanes/native-tool paths unless an active Work Order
+explicitly changes WIP. `1 MUTABLE HOTSPOT = 1 MUTATION OWNER` remains binding.
 
 ### Repo-role topology — single definition home (WO-P1-251)
 
@@ -119,10 +119,10 @@ A CROSS_REPO work item freezes one exact candidate head per member repo:
 
 ### Global cross-repo WIP accounting
 
-The WIP limit in Section 6 and `PROJECT-GRAPH.yaml` `rules.default_wip`
-counts lanes globally across every repo in the compatibility set: 3 mutable
-lanes and 1 independent read-only review lane for the whole set, never
-multiplied per repository. `1 MUTABLE HOTSPOT = 1 MUTATION OWNER` holds per
+The WIP budget (`FAST_EXECUTION_PROTOCOL.md` section 8; numeric source
+`PROJECT-GRAPH.yaml` `rules.default_wip`) counts lanes globally across every
+repo in the compatibility set: one budget for the whole set, never multiplied
+per repository. `1 MUTABLE HOTSPOT = 1 MUTATION OWNER` holds per
 path across repos. Only an active work order may change the budget.
 
 ### Durable Windows no-console rule
@@ -164,16 +164,23 @@ Use the current evidence-based order:
 5. GPT/Luna (GPT-5.6 Sol) directly only with a recorded GLM blocker (`BLOCKED`), or for work that policy keeps with the supervisor: decomposition, trust/authority/architecture, integration, final adjudication/acceptance.
 6. GPT-6 Astra only for material unresolved architecture/trust ambiguity, contradictory high-impact findings, or difficult repeated failure after root-cause work.
 
+A route-scoped execution-first policy for the authorized CoinTH GLM-5.4
+route is recorded as an operator decision in
+`docs/work-orders/WO-P1-792-cointh-hermes-admission.md`. Until it is
+accepted into `docs/runbooks/cointh-glm-quota.md`, the quota paragraph
+below applies to every GLM route.
+
 For Kilo, bind the exact executable and explicit claimed `--dir`; make the task prompt the first positional argument after `kilo run`, before flags such as `--model`, `--variant`, `--dir`, or `--file`. Do not require `kilo roll-call` or a separate upstream smoke/READY assertion before useful work; only an explicit failure from the actual request establishes that route's current throttle/unavailability. Immediately before every material GLM dispatch, make one fresh no-cache GET to `https://cointh.com/glm/api/quota` with `x-api-key` sourced only from the already-bound `COINTH_GLM_AUTH_TOKEN` environment variable. A complete consistent HTTP 200 tuple with `remaining_5h > 0` and no positive expiry flag is `PROXY_QUOTA_STATE=AVAILABLE`, including when `window_source=stale`; preserve that metadata but do not use it as a veto. `remaining_5h == 0` is `EXHAUSTED`; unavailable credentials, transport/non-200 errors, expired or malformed/inconsistent tuples are `UNKNOWN`. HTTP 401/403 is auth/entitlement evidence, never quota exhaustion. Do not infer upstream failure from proxy counters. Let the real authorized GLM request establish the route for that attempt; only an explicit upstream rate-limit response with reset evidence blocks that provider/model route until reset. Harvest/reconcile terminal delegated work before retry. Independent-review gates remain independent, and never silently substitute a different or paid model/provider. See `docs/runbooks/cointh-glm-quota.md`.
 
-Parallel GLM lanes require independent READY work, explicit owners, known worktrees/branches/HEADs, valid non-overlapping claims/leases, declared result destinations and a fan-in plan. `1 MUTABLE HOTSPOT = 1 MUTATION OWNER`.
+Parallel GLM lanes require independent READY work, explicit owners, known worktrees/branches/HEADs, valid non-overlapping claims/leases (a repository claim — issue + work order + claim comment — is not a runtime worker lease; name the one a sentence means), declared result destinations and a fan-in plan. `1 MUTABLE HOTSPOT = 1 MUTATION OWNER`.
 
 Record one compact routing result: `GLM_OFFLOAD = DISPATCHED | NOT_BENEFICIAL | BLOCKED`, with bounded reason and safe harness/provider/model/quota-readiness/task/scope/result facts when material. `NOT_BENEFICIAL` must carry a concrete deterministic/no-inference reason; `BLOCKED` must carry a typed route/claim/WIP/permission reason. No empty prompts, manufactured tasks, redundant calls, or quota burning for token consumption alone; use available quota productively for real READY work. This record is routing evidence, not a new task/provider authority, and it never relaxes exact claim, mutation-owner, GLM task scope, independent R3 review identity, or GPT acceptance gates.
 
 ## 2B. Dispatch-first / harvest-later throughput rule
 
 For substantial work, GPT-5.6 Sol should decompose the dependency DAG early,
-bind independent READY lanes through the existing claim/lease authority, and
+bind independent READY lanes through the existing claim/lease authority (see
+section 2A for the repository-claim versus runtime-lease distinction), and
 dispatch eligible GLM-5.3 labor as soon as each lane is safe. Do not serialize
 independent lanes merely to read the previous GLM report first. Sol remains an
 active integrator: while delegated lanes run, continue non-overlapping
@@ -185,16 +192,11 @@ integrate in bounded batches.
 This rule optimizes accepted throughput, not agent count or token minimization.
 Use available authorized quota productively, but never exceed WIP/provider
 capacity, paid-cost approvals, claim/scope boundaries, or `1 MUTABLE HOTSPOT =
-1 MUTATION OWNER`. Before every material GLM dispatch, refresh the proxy quota
-with one fresh GET. A valid positive tuple is `AVAILABLE` even if
-`window_source=stale`; `UNKNOWN` means the request or tuple is unusable, and
-`EXHAUSTED` requires an observed valid zero balance. Do not pre-probe upstream
-readiness: attempt useful authorized GLM work when proxy quota and all task
-gates permit it. An explicit rate-limit response from that real request, with
-reset evidence, blocks only that provider/model route until reset. Do not repeat
-probes before reset without material evidence change. Continue independent
-eligible work under the existing claim/WIP/ownership rules and harvest
-terminal executions before any retry.
+1 MUTATION OWNER`. Quota-state semantics and pre-dispatch quota mechanics are
+defined once in section 2A and `docs/runbooks/cointh-glm-quota.md`; apply them
+by reference instead of restating them here. Do not repeat probes before reset
+without material evidence change. Harvest terminal executions before any retry
+under the existing claim/WIP/ownership rules.
 
 JEV remains a bounded advisory only. The quota PreToolUse guard never calls it. That Codex PreToolUse registration is a quota guard only: it performs the one fresh secret-safe CoinTH GET and passes/denies the single matching GLM call. It never selects models, creates tasks, or dispatches work, and it is not a second scheduler/model authority. The accepted A-Faster `FANOUT_TARGET`/`AUTO_REFILL_REQUIRED` markers and the global WIP budget remain the capacity authorities.
 At the task-routing seam, an explicitly admitted JEV family may suggest or rank
@@ -230,21 +232,21 @@ RECOVER MINIMUM STATE
 
 Do not run the maximum-assurance loop for every task. Use the lowest risk tier that truthfully covers blast radius.
 
-`FAST_EXECUTION_PROTOCOL.md` remains the authority for each risk tier's verification floor. Fast-path routing may remove redundant ceremony, but it must not weaken that floor. In particular, R2 still requires its adversarial batch, frozen exact-SHA independent review, bounded repair/rereview when needed, and exact-head CI before merge.
+`FAST_EXECUTION_PROTOCOL.md` (sections 2-4) remains the authority for each risk tier's verification floor, including what R2 requires before merge. Fast-path routing may remove redundant ceremony, but it must not weaken that floor.
 
 ## 4. Normal fast path
 
-Use for R0/R1/R2 work that does not touch secrets, durable authority, concurrency, process ownership, release/installers, or provider admission.
+Use for R0/R1/R2 work that matches no `R3` escalation trigger in `FAST_EXECUTION_PROTOCOL.md` section 2.
 
 ```text
 1. Recover only the entry files selected by PROJECT-GRAPH.
-2. Verify repo/branch/HEAD/dirty/claim/scope.
+2. Verify the mutation gate defined by `docs/agent-collab/COLLAB_PROTOCOL.md` section 2.
 3. Assign one executor: GPT, Worker, ZCode/GLM, or native tools.
-4. Let the executor continue through safe micro-steps without asking the user for "continue".
+4. Let the executor continue through safe micro-steps, or through one admitted multi-phase Goal per `FAST_EXECUTION_PROTOCOL.md` section 3, without asking the user for "continue".
 5. Run targeted + directly related verification.
-6. Run the risk-tier adversarial batch before freeze when required; for R2 this is mandatory.
+6. Run the risk-tier adversarial batch before freeze when the tier floor requires it.
 7. Freeze one candidate SHA.
-8. Start independent read-only review and CI in parallel according to the risk-tier floor; for R2, independent exact-SHA review and exact-head CI are mandatory.
+8. Start independent read-only review and CI in parallel according to the tier floor.
 9. Batch all confirmed findings into one repair pass.
 10. Rereview only changed/high-risk boundaries unless the repair broadens scope.
 11. Merge only after exact-SHA evidence satisfies repository policy.
@@ -252,17 +254,12 @@ Use for R0/R1/R2 work that does not touch secrets, durable authority, concurrenc
 
 ## 5. High-risk path
 
-Use R3 when the work affects:
-
-- auth/security/secrets
-- process/PID ownership
-- concurrency, leases, retries, deduplication, idempotency
-- durable job/task/claim/graph/protocol authority
-- provider readiness/admission/quota/credentials
-- installer/release/update path
-- high-blast-radius shared state
-
-R3 keeps the full authority/failure-model framing, independent exact-SHA review, strongest deterministic verification, hosted CI, post-main/live/release proof, and durable closeout.
+Use R3 when the work matches the `R3` escalation triggers in
+`FAST_EXECUTION_PROTOCOL.md` section 2; that list is the single definition
+home and is not restated here. The `R3` loop in the same protocol (section 3)
+keeps the full authority/failure-model framing, independent exact-SHA review,
+strongest deterministic verification, hosted CI, post-main/live/release proof,
+and durable closeout.
 
 ## 6. Parallel review and CI fan-out/fan-in
 
@@ -274,11 +271,7 @@ After a coherent candidate is frozen:
 - collect findings once, deduplicate them, classify severity, then repair in one bounded batch;
 - do not rerun broad suites or full rereviews unless the repair changes the trusted boundary.
 
-This follows the repository WIP limit unless the active work order explicitly narrows or expands it:
-
-- up to 3 mutable implementation lanes;
-- 1 independent read-only review lane;
-- spare capacity kept for recovery/blocker diagnosis.
+This follows the repository WIP limit (`FAST_EXECUTION_PROTOCOL.md` section 8; numeric source `PROJECT-GRAPH.yaml` `rules.default_wip`; cross-repo accounting under section 1 "Global cross-repo WIP accounting") unless the active work order explicitly narrows or expands it.
 
 ## 7. Anti-loop / anti-latency rules
 
@@ -312,10 +305,16 @@ Classify accurately:
 - `ACTIVE_PROJECT_MISMATCH`
 - `CLAIM_CONFLICT`
 - `DIRTY_WORKTREE_UNEXPLAINED`
+- `PERMISSION_DENIED`
 - `PERMISSION_FAILURE`
 - `RUNTIME_UNVERIFIED`
 - `COST_UNKNOWN`
 - `UNKNOWN_FAILURE`
+
+`PERMISSION_DENIED` — the harness refused a listed packet path or tool; a
+scope blocker: record it, never bypass it, and continue independent ready
+work (`FAST_EXECUTION_PROTOCOL.md` section 3). `PERMISSION_FAILURE` — a tool failed for a
+permission reason outside packet scope.
 
 A failed tool blocks only the dependent step. Continue other safe independent work when possible.
 
@@ -342,3 +341,5 @@ MODEL PROPOSES
 -> GPT/INTEGRATOR ACCEPTS
 -> DURABLE STATE REMEMBERS
 ```
+
+A native goal's completion report is lane output like any other: process exit, native goal completion and an accepted work order are three different states, defined in `FAST_EXECUTION_PROTOCOL.md` section 3.

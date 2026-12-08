@@ -10,6 +10,7 @@ future edit removes:
 - the GLM-5.3 MAX / GLM-5.3-Flash task-class distinction;
 - the PRE-DISPATCH DEDUPE GATE and its recovery dispositions;
 - the SHORT_BURST reference and its frozen bounded-loop rules.
+- the classifier-verdict rule for the utilization pass-through markers (WO-P1-798);
 
 Deliberately not a full-file snapshot: wording may evolve as long as the
 semantic markers stay. WO-P1-483 attempt-0002.
@@ -285,6 +286,20 @@ def test_no_manufactured_work_and_no_quota_burning() -> None:
     assert "NO_INDEPENDENT_READY_WORK" in section
     assert "manufacture work" in section or "manufactured work" in section
     assert "burn" in section and "quota" in section
+
+
+def test_pass_through_markers_come_from_the_classifier_verdict() -> None:
+    skill = _norm(_section(_read_strict(SKILL), "Utilization enforcement"))
+    protocol = ROOT / "docs" / "agent-collab" / "FAST_EXECUTION_PROTOCOL.md"
+    goal = _norm(_section(_read_strict(protocol), "One admitted multi-phase Goal"))
+    for document in (skill, goal):
+        assert "never from one lane's own state" in document
+        assert "either lane kind exceeds that kind's independent READY candidates" in document
+        assert "blocked state alone never yields `NO_INDEPENDENT_READY_WORK`" in document
+        assert "`AUTO_REFILL_REQUIRED` only when that verdict carries it" in document
+        assert "passes through its typed blocker instead" in document
+    assert "dependency-blocked passes through `NO_INDEPENDENT_READY_WORK`" not in skill
+    assert "When the lane is dependency-blocked, pass through" not in goal
 
 
 def test_delegated_launch_discipline_preserves_bootstrap_lessons() -> None:

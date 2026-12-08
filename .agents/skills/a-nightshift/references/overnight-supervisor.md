@@ -326,6 +326,10 @@ It is a pointer, not a copy: never inline the contract body, never
 paraphrase contract semantics into the pointer, never include secrets or
 credentials, and never let the pointer renumber or override the contract.
 
+Emit exactly one pointer per run activation. It activates the one
+multi-phase native Goal defined by the overlay skill (`../SKILL.md`,
+"Admitted work package").
+
 ## Supervisor contract body (template)
 
 ```
@@ -362,6 +366,41 @@ bounded confidence before stronger-model work. Its output is evidence, never
 authority; low confidence/error/mode or circuit blockers fall back normally.
 Implementation nesting stays Codex -> GLM -> JEV; a bounded direct supervisor
 JEV advisory is a flat decision seam, not another nesting level.
+
+## Work package and scoped autonomy
+This run executes the ONE multi-phase native Goal admitted and activated by
+the overlay skill ("Admitted work package"; definition:
+docs/agent-collab/FAST_EXECUTION_PROTOCOL.md section 3). At each phase
+boundary record the completed phase, its evidence reference, and the
+next admitted phase in the receipt — a progress projection, not a new
+state store. A phase is complete only when its effects are read back
+from the actual files; then move directly to the next admitted phase —
+no status-only reply, no re-activation.
+
+Who can edit is fixed by the packet together with Role. This run routes,
+waits, harvests and checkpoints, writes only the named evidence
+artifact, and is never the primary engineer. Engineering is done by the
+lane the packet names as executor — a separate executor lane, or the
+Codex heavy fallback that A-Faster admits only after a structured
+`GLM_ROUTE_BLOCKED`. Authoring output is reviewed independently and is
+never accepted by its author.
+
+Inside one isolated worktree and an explicit file packet (exact candidate
+paths), the executor operates with scoped autonomy, not global machine
+access. Allowed: read, edit, and write the named candidate files and the
+named evidence artifact with the tools the harness prebound for the
+session. Not allowed: other paths or directories, production config,
+timers, schedulers, cron, commits or pushes unless asked, and any
+shell/network/MCP/delegation/recall the packet forbids. No directory
+exploration: read named files directly and never list or search
+directories for context; only a packet naming no exact path permits a
+bounded lookup to resolve the named files. The reads the Loop's census
+requires — work-order and Issue checkpoints, other lanes' lane pointers
+under `runs/`, exact process identity, Git state — are recovery reads:
+always allowed, read-only, and never mutation authority. Wake and wait
+use only the existing event-driven wake and the bounded foreground wait
+under External liveness; never install a scheduler, cron, timer, or
+detached watcher.
 
 ## Loop (strict order)
 RECOVER -> RECONCILE -> HARVEST before any new dispatch. Recover the census
@@ -541,6 +580,28 @@ TURN_RECEIPT_STATUS=CONTINUE, GOAL_TERMINAL=NO, CLEANUP_ALLOWED=NO.
 
 Issue #215 remains NEXT_READY authority; this contract creates no second
 scheduler/task/claim/review/completion authority.
+
+## Goal completion (goal_report)
+Process/turn exit, native Goal completion (the harness accepting
+goal_report), and an accepted WO are three different states
+(docs/agent-collab/FAST_EXECUTION_PROTOCOL.md section 3); none is review,
+acceptance, merge, or cleanup authority. Harvest every
+TERMINAL_UNHARVESTED child or result before reporting. Evidence before
+the next dispatch and before the report: claim a phase complete only
+after re-reading the actual changed portions, and submit goal_report
+only after the final re-read — it describes effects already on disk,
+never intended edits — with reason <= 700 characters and detail in the
+evidence artifact. A report rejected on
+schema/validation after edits were already applied is never a replay: the
+same session reconciles its own exact effects (re-read, confirm presence,
+repair only a genuine defect) and resubmits a compliant report, and a
+later session finding the effects but not the report reconciles against
+that session's receipt and evidence artifact before anything else. A
+permission-denied tool result for a listed packet path or tool is
+SCOPE_BLOCKER=PERMISSION_DENIED with the exact tool and path: no bypass (no
+alternate path, shell, symlink, renamed copy, or elevated retry); continue
+only independent READY work inside the admitted scope, and if none remains,
+stop as AUTHORIZATION_REQUIRED and report blocked with the typed blocker.
 
 ## Quota
 Refresh approved quota/readiness before every material GLM dispatch.
