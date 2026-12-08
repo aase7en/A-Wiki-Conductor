@@ -2,7 +2,7 @@
 
 Identity schema: GITHUB_ISSUE_V1
 Issue: #803
-Status: BOOTSTRAP_COMPLETE / CLAIMED_UNDER_BOOTSTRAP_EXCEPTION — no document drafted yet
+Status: REVIEWED / CI_PENDING — four documents drafted and independently reviewed (FAIL → PASS WITH SHOULD-FIX → PASS); MERGE_READY is declared on #803 once exact-head CI is green; O-REPO and the GPT architecture review stay with the owner and the integrator
 Risk: R0 planning documentation; no product, source, runtime, security or repository change; nothing decided — O-REPO and a GPT architecture review gate any later implementation
 Topology: CONTROL_PLANE_ONLY
 
@@ -41,4 +41,7 @@ Reuse PR #754 as the starting point for the Rust question and the Hermes Agent r
 - Research inputs gathered read-only by the orchestrator: a fact sheet (191 `src/a_conductor` modules with docstrings, sibling-repository facts, Hermes Agent reference layout at `0f459803…`), PR #754's feasibility note (`6cabf0c789fb`), roadmap section 15 from PR #799. The MV3 extension has no local checkout: option A rests on the plan's recorded fact and is cited as such.
 - Claim route: the canonical durable claim waits on A-Wiki #102. This lane uses the governance-bootstrap exception (docs-only WO + claim comment on #803); the mutation gate is rerun before the lane starts.
 - Collision: no open issue, branch or parked PR adds these paths. Parked PR #754 (foreign lane) is read, never edited.
-- Replay safety: bootstrap commit only. Next safe action: dispatch the drafting lane in this worktree.
+- 2026-12-08 drafting and review (isolated child sessions with exact-path scopes): draft `8bb29a5` → independent read-only review **FAIL** (3 blocking, 22 should-fix, 15 notes; 122 citation checks) → repair `c445ac1` → re-review PASS WITH SHOULD-FIX → residual fold `80700f40` → final verdict **PASS** (no new defect; status and gate sentences intact; nothing decided, no authority granted).
+- What the review corrected, for the record: the evaluation's option B had been described more narrowly than the plan's wording ("absorbs the extension") and had not raised that absorbing a private extension into this public repository is barred by D12 as written — that contradiction is now stated for the owner as part of O-REPO; the security model had presented one step of the parked PR #754 as a rule in force; and every input-file citation now has a durable origin and merge state through a source key.
+- Disclosed limit: decisions D10–D12 are checkable only against the Master Goal V2 plan, which is not a repository file; the source key says so.
+- Replay safety: do not re-draft or re-review; lane evidence is under `runs/WO-P1-803/{DRAFT,REVIEW}/` on the executor machine. Next safe action: exact-head CI, then `MERGE_READY` on #803; then the GPT architecture review and the O-REPO decision.
