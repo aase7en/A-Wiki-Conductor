@@ -89,9 +89,9 @@ How to read: a source is named in parentheses. "Read in full" marks one of the s
 
 | Part | Statement |
 |---|---|
-| Today | No dependency verification is recorded in the repository contract or the package manifests: dependencies are declared as ranges only (pyproject.toml; web/sunday-family/package.json), and the repository contract records no lockfile (AGENTS.md, Repo map & developer commands); the CI workflow definitions are not in this lane's read set. One semantic provider is pinned to a single model version (requirements addendum §10.5). The HTTP baseline is planned to receive a dependency and provenance review (PROJECT-PLAN.md §27); a planning statement, not a control in force. PR #754 (parked; proposal only) names one tool-specific review step, for `npx impeccable install`, inside a protocol marked not yet run; it is not a rule in force (pr754-rust-ui-feasibility.md). Vendoring in A-Wiki is an open owner decision (O13, v2-roadmap-section15.md §15.9). |
-| Gap | No lockfile exists (AGENTS.md, Repo map & developer commands); no hash-verification file or dependency-verification module is found in research-facts.md. |
-| Proposed control | Proposed: locked and hashed dependency sets for Python and the web build, with a provenance review recorded for each new dependency. |
+| Today | Python: dependencies are declared as version ranges (pyproject.toml), the repository contract records no lockfile, and CI pins the interpreter version and installs the package with its test extra by version range, with no lockfile or hashes, using `pip install -e .[test]` (AGENTS.md, Repo map & developer commands; `.github/workflows/ci.yml`). Web: dependencies are declared as ranges (web/sunday-family/package.json) and pinned by a tracked lockfile with a resolved address and an integrity hash for each of its 204 package entries (web/sunday-family/package-lock.json, lockfile version 3); the CI `web` job installs from that lockfile with `npm ci` before the frontend tests and build (`.github/workflows/ci.yml`). One semantic provider is pinned to a single model version (requirements addendum §10.5). The HTTP baseline is planned to receive a dependency and provenance review (PROJECT-PLAN.md §27); a planning statement, not a control in force. PR #754 (parked; proposal only) names one tool-specific review step, for `npx impeccable install`, inside a protocol marked not yet run; it is not a rule in force (pr754-rust-ui-feasibility.md). Vendoring in A-Wiki is an open owner decision (O13, v2-roadmap-section15.md §15.9). |
+| Gap | Python: no lockfile and no hash verification (AGENTS.md, Repo map & developer commands). No dependency-verification or provenance-review module is found in research-facts.md for either dependency set. |
+| Proposed control | Proposed: for Python, a locked and hashed dependency set, matching what the web lockfile already gives the web build; a provenance review recorded for each new dependency in either set. |
 
 ## 11. Skill provenance
 
@@ -134,7 +134,7 @@ Listed, not decided. Each item is a question for the GPT architecture review or 
 - The signature scheme and release channel for signed artifacts and updates (O3, v2-roadmap-section15.md §15.9; requirements addendum §6).
 - Whether the private secret layer is encrypted, and whether an OS-backed store is required (requirements addendum §3).
 - Retention and tamper-evidence of one cross-authority audit trail.
-- A lockfile, hash and provenance policy for dependencies, including vendoring in A-Wiki (O13, v2-roadmap-section15.md §15.9).
+- A hash and provenance policy for dependencies: a lockfile for Python to match the web lockfile, and a provenance review for both dependency sets, including vendoring in A-Wiki (O13, v2-roadmap-section15.md §15.9).
 - Whether operating-system-level workspace confinement is required, or the gateway's scope rules suffice (`command_gateway.py`, read in full).
 - An observation to reconcile: research-facts.md describes `web_api.py` as a "headless read-only ASGI view", while the boundary admits POST and DELETE under the workers and connectors prefixes and PATCH under the connectors prefix (`web_api_auth.py`, read in full); the accepted scope of those write paths is not in the read set.
 - How the loopback bearer token reaches the browser (`web_api_auth.py` was read in full; token issuance was not).

@@ -2,7 +2,7 @@
 
 Identity schema: GITHUB_ISSUE_V1
 Issue: #803
-Status: REVIEWED / CI_PENDING — four documents drafted and independently reviewed (FAIL → PASS WITH SHOULD-FIX → PASS); MERGE_READY is declared on #803 once exact-head CI is green; O-REPO and the GPT architecture review stay with the owner and the integrator
+Status: IMPLEMENTED_REVIEWED / RE_REVIEW_PENDING / CI_PENDING — automated-review finding repaired; the independent re-review of the repair and the exact-head CI run are recorded on #803; MERGE_READY is declared there once both are green; O-REPO and the GPT architecture review stay with the owner and the integrator
 Risk: R0 planning documentation; no product, source, runtime, security or repository change; nothing decided — O-REPO and a GPT architecture review gate any later implementation
 Topology: CONTROL_PLANE_ONLY
 
@@ -12,7 +12,7 @@ Parent #790 (Master Goal V2 roadmap amendment) and operator checkpoint #771. Pha
 
 - Authority and execution repository: aase7en/A-Wiki-Conductor.
 - Base: `origin/main@8f5e3a8daf27987ec3d45de6f13737ba6c349925`; branch `docs/wo-p1-803-unified-design`.
-- Isolated full-history Mac worktree: `/Volumes/MAC_WORK/DevWorkspace/Github/AWC-wo803-unified-design` (not shallow, clean at bootstrap).
+- Isolated full-history Mac worktree `AWC-wo803-unified-design` beside the canonical checkout (not shallow, clean at bootstrap).
 - Allowed scope — exact paths, all new: `docs/plans/2026-12-08-mgv2-unified-design-architecture-record.md`, `docs/plans/2026-12-08-mgv2-repository-evaluation.md`, `docs/plans/2026-12-08-mgv2-security-model.md`, `docs/plans/2026-12-08-mgv2-migration-contracts.md`.
 - Forbidden: `src/a_conductor/`, `web/`, `tests/`, `scripts/`, every existing document, `AGENTS.md`, `COLLAB.md`, `CURRENT-WORK.md`, `handoff.md`, any A-Wiki path, any repository, visibility or release decision.
 - Result/evidence destination: #803, this WO, and the ignored `runs/WO-P1-803/` surface.
@@ -45,3 +45,6 @@ Reuse PR #754 as the starting point for the Rust question and the Hermes Agent r
 - What the review corrected, for the record: the evaluation's option B had been described more narrowly than the plan's wording ("absorbs the extension") and had not raised that absorbing a private extension into this public repository is barred by D12 as written — that contradiction is now stated for the owner as part of O-REPO; the security model had presented one step of the parked PR #754 as a rule in force; and every input-file citation now has a durable origin and merge state through a source key.
 - Disclosed limit: decisions D10–D12 are checkable only against the Master Goal V2 plan, which is not a repository file; the source key says so.
 - Replay safety: do not re-draft or re-review; lane evidence is under `runs/WO-P1-803/{DRAFT,REVIEW}/` on the executor machine. Next safe action: exact-head CI, then `MERGE_READY` on #803; then the GPT architecture review and the O-REPO decision.
+- 2026-12-08 automated review of PR #804: one finding (P2). The dependency section stated that no lockfile exists repository-wide; the web build has a tracked lockfile that CI installs from with `npm ci`, and the repository contract's statement concerns Python. The section now separates the Python gap from the existing web control, cites the CI workflow and the lockfile, and the open question names both dependency sets. No rule changed.
+- 2026-12-08 work-order hygiene: the local absolute worktree path is replaced by the worktree name; no local filesystem path or machine name remains in this file.
+- Next safe action: independent re-review of the repair, exact-head CI, `MERGE_READY` on #803; then the GPT architecture review and the O-REPO decision.
