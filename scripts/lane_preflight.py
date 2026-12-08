@@ -17,7 +17,8 @@ manifest path). Checks, with no model inference:
      skill, network and recall are denied; goal and goal_report are allowed
 Exit 0 only when all checks pass. The script never writes, deletes or changes
 anything. A relative reference in the objective (for example ../other.md) is
-not checked; only absolute paths are.
+not checked; only absolute paths are. Every token that starts with a slash
+counts as an absolute path, so prose of that form has to be rephrased.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-ABSOLUTE_PATH = re.compile(r"(?<![\w.:/])(?:/[^\s)\]\"'`<>*,;]+|[A-Za-z]:[\\/][^\s)\]\"'`<>*,;]+)")
+ABSOLUTE_PATH = re.compile(r"(?<![\w.:/])(?:/[^\s)\"'`<>*,;]+|[A-Za-z]:[\\/][^\s)\"'`<>*,;]+)")
 CATCH_ALL = "*"
 RULE_TOOLS = ("read", "edit")
 DENIED_TOOLS = (
@@ -107,6 +108,8 @@ def _is_normalised_rel(key: str) -> bool:
         return False
     if re.match(r"[A-Za-z]:[\\/]", key):
         return False
+    if any(character in key for character in "*?[]"):
+        return False
     return all(component not in ("", ".", "..") for component in key.split("/"))
 
 
@@ -158,7 +161,9 @@ def _is_ignored(worktree: Path, rel: str) -> bool:
 
 
 def _runs_failures(worktree: Path, rel: str, disk: Path, kind: str) -> list[str]:
-    """Return the failures for an untracked path under runs/; the link message wins."""
+    """Return the failures for an untracked path under runs/; the first reason found wins."""
+    if worktree.resolve() not in disk.resolve().parents:
+        return [f"{kind} path escapes the worktree through a link: {rel}"]
     if disk.is_symlink():
         return [f"{kind} path is a symbolic link: {rel}"]
     if not _is_ignored(worktree, rel):
@@ -183,22 +188,27 @@ def check_files(
             else:
                 failures.append(f"READ path missing on disk: {rel}")
             continue
+        tracked = is_tracked(worktree, rel)
+        if not tracked:
+            if not rel.startswith("runs/"):
+                failures.append(f"READ path is neither tracked nor an ignored runs/ input: {rel}")
+                continue
+            runs_failures = _runs_failures(worktree, rel, disk, "READ")
+            if runs_failures:
+                failures.extend(runs_failures)
+                continue
         on_disk = git(worktree, "hash-object", str(disk))
         blobs[rel] = on_disk
-        if is_tracked(worktree, rel):
+        if tracked:
             at_head = git(worktree, "rev-parse", f"HEAD:{rel}")
             if on_disk != at_head:
                 failures.append(
                     f"READ path differs from HEAD: {rel} ({on_disk[:8]} vs {at_head[:8]})"
                 )
-        elif not rel.startswith("runs/"):
-            failures.append(f"READ path is neither tracked nor an ignored runs/ input: {rel}")
-        else:
-            failures.extend(_runs_failures(worktree, rel, disk, "READ"))
     for rel in sorted(edit_paths):
         disk = worktree / rel
         if disk.is_file():
-            if is_tracked(worktree, rel) and blobs.get(rel) is not None:
+            if is_tracked(worktree, rel):
                 continue
             if not rel.startswith("runs/"):
                 failures.append(f"EDIT path is neither tracked nor an ignored runs/ file: {rel}")
@@ -207,6 +217,8 @@ def check_files(
         elif disk.is_symlink() or disk.exists():
             failures.append(f"EDIT path is not a regular file: {rel}")
         else:
+            if rel.startswith("runs/") and not _is_ignored(worktree, rel):
+                failures.append(f"EDIT path under runs/ is not ignored by git: {rel}")
             if not disk.parent.is_dir():
                 failures.append(f"EDIT path parent directory missing: {rel}")
             blobs.setdefault(rel, NEW_FILE)
@@ -236,14 +248,18 @@ def _named_key(key: str | None, manifest: set[str]) -> str | None:
 
 
 def _resolve_token(raw: str, worktree: Path, manifest: set[str]) -> tuple[str, str | None]:
-    """Return the token as counted and its key, retrying once without trailing punctuation."""
+    """Return the token as counted and its key; a token that exists is never retried."""
     key = _named_key(_manifest_key(raw, worktree), manifest)
     if key is not None:
         return raw, key
+    if os.path.lexists(raw):
+        return raw, None
     token = raw.rstrip(TOKEN_SUFFIX)
     if token != raw:
         key = _named_key(_manifest_key(token, worktree), manifest)
-    return token, key
+        if key is not None:
+            return token, key
+    return raw, None
 
 
 def check_objective(
@@ -308,7 +324,7 @@ class PreflightReport:
 
 
 def run_preflight(attempt_dir: Path, worktree: Path, expected_head: str) -> PreflightReport:
-    """Run every check and return the report; a broken packet fails closed, never raises."""
+    """Run every check and never raise; a broken packet or repository fails closed."""
     attempt_dir = Path(attempt_dir).resolve()
     worktree = Path(worktree).resolve()
     read_paths: list[str] = []
@@ -324,9 +340,6 @@ def run_preflight(attempt_dir: Path, worktree: Path, expected_head: str) -> Pref
         failures.extend(check_identity(worktree, expected_head))
     except CHECK_ERRORS as exc:
         failures.append(f"repository identity could not be checked: {exc}")
-        return PreflightReport(
-            worktree, head, shallow, read_paths, edit_paths, named_counts, blobs, failures
-        )
     try:
         scope = json.loads((attempt_dir / "scope.json").read_text(encoding="utf-8"))
         scope_failures, read_paths, edit_paths = check_scope(scope)

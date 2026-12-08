@@ -29,14 +29,20 @@ preflight = _load_script()
 
 NOTE = "docs/note.md"
 NEW = "docs/new_note.md"
-IDENTITY = (
-    "-c",
-    "user.name=test",
-    "-c",
-    "user.email=test@example.com",
-    "-c",
-    "commit.gpgsign=false",
-)
+
+
+def _identity(root: Path) -> tuple[str, ...]:
+    """Return the commit identity options; hooks are pointed at nothing."""
+    return (
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        f"core.hooksPath={root / 'no-hooks'}",
+    )
 
 
 def _git(worktree: Path, *args: str) -> str:
@@ -139,7 +145,7 @@ def _make_repo(root: Path, ignore_runs: bool = True) -> _Repo:
         _write(worktree / ".gitignore", "runs/\n")
     _git(worktree, "init", "-q")
     _git(worktree, "add", ".")
-    _git(worktree, *IDENTITY, "commit", "-q", "-m", "init")
+    _git(worktree, *_identity(root), "commit", "-q", "-m", "init")
     return _Repo(worktree, attempt, _git(worktree, "rev-parse", "HEAD"))
 
 
@@ -249,6 +255,12 @@ def test_objective_paths_must_match_manifest(repo: _Repo) -> None:
     expected = "objective names the working directory 2 times (expected once)"
     assert failures_for(twice_dir) == [expected]
 
+    other = f"{repo.worktree.as_posix()}/docs/../docs/note.md"
+    named = f"Working directory: {repo.worktree.as_posix()}\nREAD {twice}\nREAD {other}\n"
+    named += f"EDIT {(repo.worktree / NEW).as_posix()}\n"
+    expected = f"objective names {NOTE} 2 times (expected once)"
+    assert failures_for(named) == [expected]
+
 
 def test_scope_shape_failures(repo: _Repo) -> None:
     def failures_for(scope: dict) -> list[str]:
@@ -309,7 +321,7 @@ def test_format_report_layout(repo: _Repo) -> None:
     _write_packet(repo, [NOTE], [NEW])
     report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
     note_blob = _git(repo.worktree, "rev-parse", f"HEAD:{NOTE}")
-    assert len(note_blob) == 40
+    assert len(note_blob) == len(repo.head)
     assert preflight.format_report(report).splitlines() == [
         f"worktree {repo.worktree.name} HEAD {repo.head[:12]} shallow=false",
         "manifest: 2 READ, 1 EDIT, objective names 3 paths",
@@ -346,8 +358,10 @@ def test_fail_closed_paths(
     _write_packet(repo, [NOTE], [NEW])
     empty = tmp_path / "empty"
     empty.mkdir()
-    argv = _argv_for(repo.attempt, empty, repo.head)
-    assert_fails_closed(argv, "repository identity could not be checked")
+    assert preflight.main(_argv_for(repo.attempt, empty, repo.head)) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert "PREFLIGHT FAIL" in lines
+    assert any("repository identity could not be checked" in line for line in lines)
 
 
 def test_preexisting_edit_path(repo: _Repo) -> None:
@@ -405,6 +419,15 @@ def test_manifest_key_must_be_normalised(repo: _Repo) -> None:
     assert "EDIT path is not a regular file: docs" in report.failures
 
 
+def test_manifest_key_rejects_glob_characters(repo: _Repo) -> None:
+    plain = _objective(repo.worktree, [NOTE], [NEW])
+    for key in ("src/?ain.py", "src/*.py", "docs/a[b.md", "docs/a]b.md"):
+        attempt = _write_packet(repo, [NOTE, key], [NEW], objective=plain)
+        report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+        expected = f"manifest path is not a normalised relative file path: {key}"
+        assert expected in report.failures
+
+
 def test_path_expression(repo: _Repo, tmp_path: Path) -> None:
     note = (repo.worktree / NOTE).as_posix()
     new = (repo.worktree / NEW).as_posix()
@@ -424,6 +447,26 @@ def test_path_expression(repo: _Repo, tmp_path: Path) -> None:
     assert expected in report.failures
 
 
+def test_punctuation_retry_needs_a_missing_path(repo: _Repo) -> None:
+    def failures_for(objective: str) -> list[str]:
+        attempt = _write_packet(repo, [NOTE], [NEW], objective=objective)
+        return preflight.run_preflight(attempt, repo.worktree, repo.head).failures
+
+    note = (repo.worktree / NOTE).as_posix()
+    look_alike = f"{note}!"
+    _write(repo.worktree / "docs" / "note.md!", "look-alike\n")
+    assert failures_for(f"Read {look_alike}\n") == [
+        f"objective names a non-manifest path: {look_alike}",
+        f"manifest path not named in objective: {NEW}",
+        f"manifest path not named in objective: {NOTE}",
+    ]
+
+    attempt = _write_packet(repo, [NOTE], [NEW], objective=f"Read {note}:\n")
+    report = preflight.run_preflight(attempt, repo.worktree, repo.head)
+    assert report.failures == [f"manifest path not named in objective: {NEW}"]
+    assert report.named_counts == {note: 1}
+
+
 def test_runs_carve_out_needs_git_ignore(repo: _Repo, tmp_path: Path) -> None:
     _write(repo.worktree / "runs" / "input.md", "input\n")
     _write_packet(repo, [NOTE, "runs/input.md"], [NEW])
@@ -437,15 +480,50 @@ def test_runs_carve_out_needs_git_ignore(repo: _Repo, tmp_path: Path) -> None:
     expected = "READ path under runs/ is not ignored by git: runs/input.md"
     assert report.failures == [expected]
 
-    if os.name != "nt":
-        os.symlink(repo.worktree / NOTE, repo.worktree / "runs" / "link.md")
-        _write_packet(repo, [NOTE, "runs/link.md"], [NEW])
-        report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
-        expected = "READ path is a symbolic link: runs/link.md"
-        assert report.failures == [expected]
+    _write(repo.worktree / "runs" / "edit.md", "edit\n")
+    _write_packet(repo, [NOTE], ["runs/edit.md"])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == []
+
+    _write(bare.worktree / "runs" / "edit.md", "edit\n")
+    _write_packet(bare, [NOTE], ["runs/edit.md"])
+    report = preflight.run_preflight(bare.attempt, bare.worktree, bare.head)
+    expected = "EDIT path under runs/ is not ignored by git: runs/edit.md"
+    assert expected in report.failures
+
+    _write_packet(bare, [NOTE], ["runs/new.md"])
+    report = preflight.run_preflight(bare.attempt, bare.worktree, bare.head)
+    expected = "EDIT path under runs/ is not ignored by git: runs/new.md"
+    assert report.failures == [expected]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privilege on Windows")
+def test_runs_symbolic_links_are_rejected(repo: _Repo, tmp_path: Path) -> None:
+    link = repo.worktree / "runs" / "link.md"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(repo.worktree / NOTE, link)
+    _write_packet(repo, [NOTE, "runs/link.md"], [NEW])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    expected = "READ path is a symbolic link: runs/link.md"
+    assert report.failures == [expected]
+    assert "runs/link.md" not in report.blobs
+
+    _write_packet(repo, [NOTE], ["runs/link.md"])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    expected = "EDIT path is a symbolic link: runs/link.md"
+    assert expected in report.failures
+
+    outside = tmp_path / "outside"
+    _write(outside / "x.md", "x\n")
+    os.symlink(outside, repo.worktree / "runs" / "data")
+    _write_packet(repo, [NOTE, "runs/data/x.md"], [NEW])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    expected = "READ path escapes the worktree through a link: runs/data/x.md"
+    assert report.failures == [expected]
 
 
 def test_crlf_working_tree_matches_head(repo: _Repo) -> None:
+    """The file is added so that git refreshes the index entry; the head is unchanged."""
     _git(repo.worktree, "config", "core.autocrlf", "true")
     _write(repo.worktree / NOTE, "note v1\r\n")
     _git(repo.worktree, "add", NOTE)
@@ -466,12 +544,26 @@ def test_lowercase_drive_letter_passes(repo: _Repo) -> None:
     assert report.failures == []
 
 
+DENIED = (
+    "bash",
+    "task",
+    "skill",
+    "websearch",
+    "webfetch",
+    "external_directory",
+    "kilo_local_recall",
+)
+ALLOWED = ("goal", "goal_report")
+
+
 @pytest.mark.parametrize(
     "tool, value, expected",
-    [(tool, "allow", f"{tool} is not denied") for tool in preflight.DENIED_TOOLS]
-    + [(tool, "deny", f"{tool} is not allowed") for tool in preflight.ALLOWED_TOOLS],
+    [(tool, "allow", f"{tool} is not denied") for tool in DENIED]
+    + [(tool, "deny", f"{tool} is not allowed") for tool in ALLOWED],
 )
 def test_permission_tools_are_pinned(repo: _Repo, tool: str, value: str, expected: str) -> None:
+    assert preflight.DENIED_TOOLS == DENIED
+    assert preflight.ALLOWED_TOOLS == ALLOWED
     scope = _scope([NOTE], [NEW])
     _perm(scope)[tool] = value
     attempt = _write_packet(repo, [NOTE], [NEW], scope=scope)
