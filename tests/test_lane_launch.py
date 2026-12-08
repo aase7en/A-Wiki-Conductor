@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -34,11 +35,22 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is requ
 
 RUN_ID = "run:WO-P1-806:impl-02:1:a1:abcdef012345"
 RECEIPT = "launch-receipt.json"
+TOKEN = "f" * 32
+GIT_REDIRECT = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+
+
+def _git_env() -> dict[str, str]:
+    """Return the environment of the fixture's git calls, without redirections."""
+    return {name: value for name, value in os.environ.items() if name not in GIT_REDIRECT}
 
 
 def _git(worktree: Path, *arguments: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(worktree), *arguments], check=True, capture_output=True, text=True
+        ["git", "-C", str(worktree), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_git_env(),
     )
     return result.stdout.strip()
 
@@ -119,7 +131,9 @@ def _is_recorded(entry: dict) -> bool:
     observed = launch.observe_identity(entry.get("pid"))
     if observed is None:
         return False
-    return observed.get("created_epoch_ms") == entry.get("created_epoch_ms")
+    if observed.get("created_epoch_ms") != entry.get("created_epoch_ms"):
+        return False
+    return observed.get("executable") == entry.get("executable")
 
 
 def _reap(pid: int) -> None:
@@ -187,8 +201,13 @@ def test_start_returns_promptly_and_writes_the_receipt(
     assert code == 0
     assert elapsed < 2
     receipt = written[0]
-    line = f"LANE_START wrapper_pid={receipt['wrapper']['pid']} receipt={repo.receipt}"
+    line = (
+        f"LANE_START wrapper_pid={receipt['wrapper']['pid']} wrapper_observed=1"
+        f' receipt="{repo.receipt}"'
+    )
     assert out.strip() == line
+    assert re.fullmatch(r"[0-9a-f]{32}", receipt["token"])
+    assert isinstance(receipt["wrapper"]["executable"], str)
     assert receipt["state"] == "STARTING"
     assert receipt["argv"] == _sleep(3)
     assert len(receipt["argv_digest"]) == 64
@@ -214,15 +233,40 @@ def test_start_refuses_an_existing_receipt(
     assert repo.receipt.read_bytes() == before
 
 
+def _refuse_spawn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any attempt to start the wrapper fail the test."""
+
+    def refuse(wrapper_argv: list[str]) -> subprocess.Popen:
+        raise AssertionError("spawn_wrapper must not be called")
+
+    monkeypatch.setattr(launch, "spawn_wrapper", refuse)
+
+
 def test_start_refuses_a_missing_attempt_directory(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _refuse_spawn(monkeypatch)
     missing = tmp_path / "missing"
     code = launch.main(["start", "--attempt-dir", str(missing), "--", *_child("pass")])
     out = capsys.readouterr().out
     assert code == 3
-    assert out.strip().startswith("LANE_REFUSED")
+    assert out.strip() == "LANE_REFUSED attempt directory is missing or is not a directory"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_start_refuses_a_missing_work_tree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_spawn(monkeypatch)
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+    missing = tmp_path / "missing-worktree"
+    command = ["start", "--attempt-dir", str(attempt), "--worktree", str(missing)]
+    code = launch.main([*command, "--", *_child("pass")])
+    out = capsys.readouterr().out
+    assert code == 3
+    assert out.strip() == "LANE_REFUSED work tree is missing or is not a directory"
+    assert list(attempt.iterdir()) == []
 
 
 def test_wait_reports_the_exit_code(
@@ -270,22 +314,31 @@ def test_wait_timeout_is_recovery_required_and_kills_nothing(
     assert "state=RUNNING" in capsys.readouterr().out
 
 
-def _hand_receipt(attempt: Path, pid: int, created_epoch_ms: int | None) -> None:
-    """Write a receipt by hand whose wrapper has the given PID and creation time."""
+def _hand_receipt(
+    attempt: Path,
+    pid: int,
+    created_epoch_ms: int | None,
+    state: str = "RUNNING",
+    worktree: Path | None = None,
+    exit_code: int | None = None,
+    token: str | None = None,
+) -> None:
+    """Write a receipt by hand whose wrapper has the given PID; running, by default."""
     attempt.mkdir(parents=True)
     receipt = {
         "schema": 1,
         "run_id": None,
-        "worktree": str(attempt),
+        "worktree": str(attempt if worktree is None else worktree),
         "head": None,
         "argv": [],
         "argv_digest": "",
         "started_epoch_ms": 0,
-        "wrapper": {"pid": pid, "created_epoch_ms": created_epoch_ms},
+        "token": token,
+        "wrapper": {"pid": pid, "created_epoch_ms": created_epoch_ms, "executable": None},
         "child": None,
-        "state": "RUNNING",
-        "exit_code": None,
-        "ended_epoch_ms": None,
+        "state": state,
+        "exit_code": exit_code,
+        "ended_epoch_ms": 0 if exit_code is not None else None,
         "spawn_error": None,
     }
     (attempt / RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
@@ -326,9 +379,12 @@ def test_no_receipt(repo: _Repo, capsys: pytest.CaptureFixture[str]) -> None:
     (repo.attempt / RECEIPT).write_text("[]", encoding="utf-8")
     with pytest.raises(ValueError):
         launch.read_receipt(repo.receipt)
+    capsys.readouterr()
+    assert launch.main(repo.lane("status")) == 3
+    assert capsys.readouterr().out.strip() == "LANE_STATE state=UNKNOWN"
     (repo.attempt / RECEIPT).write_text("not json", encoding="utf-8")
-    assert launch.main(repo.lane("status")) == 4
-    assert capsys.readouterr().out.strip() == "LANE_STATE state=NO_RECEIPT"
+    assert launch.main(repo.lane("status")) == 3
+    assert capsys.readouterr().out.strip() == "LANE_STATE state=UNKNOWN"
 
 
 def test_error_labels() -> None:
@@ -367,6 +423,10 @@ def test_error_labels() -> None:
     assert len(labels) == 1
     assert labels[0]["text"] == long[:200]
     assert len(labels[0]["text"]) == 200
+    key = "Quota exceeded for the key"
+    assert launch.error_labels(key + "\n") == [
+        {"label": "QUOTA_EXHAUSTED_CANDIDATE", "line": 1, "text": key}
+    ]
 
 
 def test_reconcile_reports_stream_labels_and_git_status(
@@ -441,6 +501,8 @@ def test_wrapper_without_receipt_starts_nothing(repo: _Repo, tmp_path: Path) -> 
         str(empty / RECEIPT),
         "--worktree",
         str(repo.worktree),
+        "--token",
+        "0" * 32,
         "--",
         *_child("pass"),
     ]
@@ -449,3 +511,155 @@ def test_wrapper_without_receipt_starts_nothing(repo: _Repo, tmp_path: Path) -> 
     assert result.stdout == ""
     assert result.stderr == ""
     assert list(empty.iterdir()) == []
+
+
+def test_spawn_error_is_recorded(
+    repo: _Repo, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "no-such-command"
+    assert _launch(repo, str(missing)) == 0
+    capsys.readouterr()
+    assert launch.main(repo.wait()) == 1
+    receipt = launch.read_receipt(repo.receipt)
+    assert receipt["spawn_error"] is not None
+    assert receipt["exit_code"] is None
+    capsys.readouterr()
+    assert launch.main(repo.lane("status")) == 1
+    assert "state=EXITED exit_code=-" in capsys.readouterr().out
+
+
+def test_start_runs_as_a_real_process(
+    repo: _Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = [sys.executable, str(SCRIPT), *repo.start(), "--", *_sleep(3)]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    repo.receipts.append(repo.receipt)
+    assert result.returncode == 0
+    assert result.stdout.startswith("LANE_START wrapper_pid=")
+    capsys.readouterr()
+    assert launch.main(repo.lane("status")) == 2
+    running = "LANE_STATE state=RUNNING exit_code=- wrapper_pid="
+    assert capsys.readouterr().out.startswith(running)
+
+
+def _restore_zone(previous: str | None) -> None:
+    """Put the zone back as it was before a test changed it."""
+    if previous is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = previous
+    time.tzset()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone can be pinned only on POSIX")
+def test_observe_identity_pins_the_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str | None] = []
+
+    def observe(pid: int) -> dict:
+        """Record the zone at the moment of the call and return one fixed observation."""
+        seen.append(os.environ.get("TZ"))
+        return {"pid": pid, "created_epoch_ms": 1, "executable": "x", "parent_pid": 0}
+
+    monkeypatch.setattr(launch, "observe_child_process", observe)
+    previous = os.environ.get("TZ")
+    try:
+        os.environ["TZ"] = "Asia/Bangkok"
+        time.tzset()
+        answer = launch.observe_identity(1)
+        after = os.environ.get("TZ")
+    finally:
+        _restore_zone(previous)
+    assert answer == {"pid": 1, "created_epoch_ms": 1, "executable": "x", "parent_pid": 0}
+    assert seen == ["UTC0"]
+    assert after == "Asia/Bangkok"
+
+
+def test_wrapper_ignores_a_receipt_that_does_not_name_it(repo: _Repo, tmp_path: Path) -> None:
+    attempt = tmp_path / "foreign"
+    _hand_receipt(attempt, os.getpid(), None, state="STARTING", token=TOKEN)
+    command = [
+        sys.executable,
+        str(SCRIPT),
+        "__run",
+        "--receipt",
+        str(attempt / RECEIPT),
+        "--worktree",
+        str(repo.worktree),
+        "--token",
+        TOKEN,
+        "--",
+        *_sleep(1),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 97
+    assert result.stdout == ""
+    assert result.stderr == ""
+    names = sorted(path.name for path in attempt.iterdir())
+    assert names == [RECEIPT]
+
+
+def test_lane_state_rereads_the_receipt_before_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = subprocess.Popen(_child("pass"))
+    pid = process.pid
+    process.wait()
+    del process
+    attempt = tmp_path / "lane"
+    _hand_receipt(attempt, pid, None)
+    path = attempt / RECEIPT
+    first = launch.read_receipt(path)
+    second = {**first, "state": "EXITED", "exit_code": 5}
+    asked: list[Path] = []
+
+    def reread(receipt_file: Path) -> dict:
+        """Answer with the copy the wrapper has written in the meantime."""
+        asked.append(receipt_file)
+        return second
+
+    monkeypatch.setattr(launch, "read_receipt", reread)
+    assert launch.lane_state(first, path) == ("EXITED", 5)
+    assert asked == [path]
+
+
+def test_wait_rejects_an_unbounded_timeout(
+    repo: _Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for option in ("--timeout", "--poll"):
+        for value in ("inf", "nan", "0", "-1"):
+            with pytest.raises(SystemExit) as raised:
+                launch.main(repo.lane("wait", option, value))
+            assert raised.value.code == 2
+    capsys.readouterr()
+    assert not repo.receipt.exists()
+
+
+def test_reconcile_reports_null_git_status_when_git_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    empty = tmp_path / "not-a-repository"
+    empty.mkdir()
+    attempt = tmp_path / "attempt"
+    _hand_receipt(
+        attempt, os.getpid(), None, state="EXITED", worktree=empty, exit_code=0
+    )
+    capsys.readouterr()
+    assert launch.main(["reconcile", "--attempt-dir", str(attempt)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2
+    assert json.loads(lines[0])["git_status"] is None
+    assert lines[1].startswith("LANE_STATE state=EXITED exit_code=0 ")
+
+
+def test_second_start_cannot_claim_a_claimed_directory(
+    repo: _Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_spawn(monkeypatch)
+    placeholder = json.dumps({"schema": 1, "state": "STARTING", "wrapper": None})
+    repo.receipt.write_text(placeholder, encoding="utf-8")
+    code = launch.main([*repo.start(), "--", *_child("pass")])
+    out = capsys.readouterr().out
+    assert code == 3
+    assert out.strip() == "LANE_REFUSED receipt exists"
+    assert repo.receipt.read_text(encoding="utf-8") == placeholder
