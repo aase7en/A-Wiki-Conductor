@@ -13,22 +13,35 @@ Method (WO-P1-801, issue #801; WP-0.2 of Master Goal V2):
    ``app.state.feed.token``, the pattern of ``tests/test_web_api.py``. Because
    the feed regenerates the token when it starts, it is read in-process for
    every request, never captured once. The token is never printed, logged,
-   returned or written.
+   returned or written. The application module is imported from this checkout's
+   ``src`` directory only; a module that resolves from anywhere else is rejected
+   with ``MeasuredSourceError``.
 2. Startup time: from the ``create_app`` call to the first successful
    authenticated ``/api/v1/snapshot`` response.
 3. Memory and CPU: the hosting process is sampled with the standard library and
    ``ps`` at idle and under a fixed request workload. The harness-only RSS is
    recorded before the application is built, so the application's share is the
    difference. Where a platform cannot sample, ``available`` is false and the
-   statistics are null.
+   statistics are null. Load samples are taken only while the request workload
+   is running: ``memory.load.count`` is the number actually taken,
+   ``memory.load_samples_requested`` the number asked for, and
+   ``memory.markers`` carries ``LOAD_SAMPLES_INSUFFICIENT`` when fewer than
+   half of the requested samples fell inside the workload (raise ``--requests``
+   to lengthen it).
 4. Latency: P50, P95 and maximum of both snapshot endpoints over real loopback
    HTTP under that workload, one persistent connection per client thread.
 5. Cold start of the real entry point (secondary): ``python -m
    a_conductor.web_api web`` runs as a subprocess; the time to its first HTTP
-   response of any status and that process's idle RSS are recorded. This needs
-   no token.
+   response of any status and that process's idle RSS, sampled through that
+   process's own PID, are recorded. This needs no token.
 6. The result is one JSON document under ``runs/WO-P1-801/baseline/`` with the
    machine context, the commit, the sample counts and the method parameters.
+
+Schema 2 corrects three defects of schema 1: the cold-start idle samples measured
+the harness process instead of the launched one, samples taken after the
+workload were counted as load, and the hosted application could be imported
+from an installed copy. Schema 1 figures for ``cold_start.idle`` and
+``memory.load`` are not valid references.
 
 Results carry no target claims: they describe one machine on one commit so that
 later phases can state targets from evidence. Throughput metrics come from
@@ -42,6 +55,7 @@ from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import http.client
+import importlib
 import json
 import math
 import os
@@ -56,7 +70,7 @@ import threading
 import time
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 NO_TARGET_CLAIMS = "measurement only; no target claims"
 DEFAULT_OUT = "runs/WO-P1-801/baseline"
 DEFAULT_DATABASE_NAME = "control-center.sqlite"
@@ -79,6 +93,8 @@ COLD_START_SAMPLES = 5
 COLD_START_INTERVAL_SECONDS = 0.2
 PROCESS_STOP_TIMEOUT_SECONDS = 5.0
 LOAD_SAMPLE_INTERVAL_SECONDS = 0.05
+MIN_LOAD_SAMPLE_FRACTION = 0.5
+LOAD_SAMPLES_INSUFFICIENT = "LOAD_SAMPLES_INSUFFICIENT"
 MS_PER_SECOND = 1000.0
 
 MINIMAL_SCHEMA = """
@@ -272,12 +288,28 @@ class HostedInstance:
         return _feed_token(self.app)
 
 
+class MeasuredSourceError(ImportError):
+    """The hosted application did not resolve from the measured source tree."""
+
+
+def _is_inside(path, directory) -> bool:
+    origin = getattr(path, "__file__", None)
+    if origin is None:
+        return False
+    return Path(origin).resolve().is_relative_to(Path(directory).resolve())
+
+
 def _import_web_api():
-    try:
-        from a_conductor import web_api
-    except ImportError:
-        sys.path.insert(0, str(SOURCE))
-        from a_conductor import web_api
+    importlib.invalidate_caches()
+    source = str(SOURCE)
+    sys.path[:] = [source] + [entry for entry in sys.path if entry != source]
+    from a_conductor import web_api
+    if not _is_inside(web_api, SOURCE):
+        raise MeasuredSourceError(
+            "a_conductor.web_api did not resolve from this checkout's src directory; "
+            "an installed or already imported copy is not the measured build. Start "
+            "the script with this checkout first on PYTHONPATH, or without an "
+            "installed a_conductor")
     return web_api
 
 
@@ -407,10 +439,10 @@ def _stop_process(process) -> None:
         process.wait(timeout=PROCESS_STOP_TIMEOUT_SECONDS)
 
 
-def _idle_samples(count, interval_seconds) -> list[dict]:
+def _idle_samples(count, interval_seconds, pid=None) -> list[dict]:
     samples = []
     for index in range(max(0, int(count))):
-        samples.append(sample_process())
+        samples.append(sample_process(pid))
         if index + 1 < count:
             time.sleep(max(0.0, interval_seconds))
     return samples
@@ -441,7 +473,8 @@ def cold_start(log_path=None) -> dict:
             try:
                 _await_first_response(port, process, COLD_START_TIMEOUT_SECONDS)
                 startup_s = time.perf_counter() - started
-                idle = _idle_samples(COLD_START_SAMPLES, COLD_START_INTERVAL_SECONDS)
+                idle = _idle_samples(COLD_START_SAMPLES, COLD_START_INTERVAL_SECONDS,
+                                     process.pid)
             finally:
                 _stop_process(process)
         finally:
@@ -521,10 +554,8 @@ def _measure_load(instance, args) -> tuple[list[dict], dict]:
     worker.start()
     samples = []
     while len(samples) < args.samples and worker.is_alive():
-        samples.append(sample_process())
+        samples.append(sample_process(os.getpid()))
         worker.join(LOAD_SAMPLE_INTERVAL_SECONDS)
-    while len(samples) < args.samples:
-        samples.append(sample_process())
     per_path = (args.requests // max(1, args.concurrency) + 1) * REQUEST_TIMEOUT_SECONDS * 2
     worker.join(2 * (per_path + REQUEST_JOIN_GRACE_SECONDS) + REQUEST_JOIN_GRACE_SECONDS)
     if worker.is_alive():
@@ -534,8 +565,15 @@ def _measure_load(instance, args) -> tuple[list[dict], dict]:
     return samples, results
 
 
-def _memory_summary(harness_rss_kb, idle, load, notes) -> dict:
+def _memory_summary(harness_rss_kb, idle, load, notes, samples_requested=None) -> dict:
     idle_summary, load_summary = summarize(idle), summarize(load)
+    markers = []
+    if samples_requested is not None and load_summary["count"] < math.ceil(
+            samples_requested * MIN_LOAD_SAMPLE_FRACTION):
+        markers.append(LOAD_SAMPLES_INSUFFICIENT)
+        notes.append(f"{LOAD_SAMPLES_INSUFFICIENT}: the request workload ended after "
+                     f"{load_summary['count']} of {samples_requested} requested samples, "
+                     "so memory.load describes only the samples taken under load")
     app_delta = None
     if harness_rss_kb is not None and idle_summary["rss_kb"] is not None:
         app_delta = idle_summary["rss_kb"]["p50"] - harness_rss_kb
@@ -544,7 +582,8 @@ def _memory_summary(harness_rss_kb, idle, load, notes) -> dict:
     if harness_rss_kb is None or load_summary["rss_kb"] is None:
         notes.append("ps unavailable on this platform; missing memory statistics are null")
     return {"harness_rss_kb": harness_rss_kb, "idle": idle_summary,
-            "load": load_summary, "app_rss_delta_kb": app_delta}
+            "load": load_summary, "app_rss_delta_kb": app_delta,
+            "load_samples_requested": samples_requested, "markers": markers}
 
 
 def run_baseline(args) -> dict:
@@ -562,7 +601,8 @@ def run_baseline(args) -> dict:
         with hosted_instance(database) as instance:
             wait_ready(instance.port, instance)
             startup_s = time.perf_counter() - instance.build_started
-            idle = _idle_samples(args.samples, args.idle_seconds / max(args.samples, 1))
+            idle = _idle_samples(args.samples, args.idle_seconds / max(args.samples, 1),
+                                 os.getpid())
             load, latency = _measure_load(instance, args)
     cold = None
     if args.skip_cold_start:
@@ -570,7 +610,8 @@ def run_baseline(args) -> dict:
     else:
         output = output_directory(args.out, created_at, commit)
         cold = cold_start(log_path=output / SERVER_LOG_NAME)
-    memory = _memory_summary(harness_rss_kb, idle, load, notes)
+    memory = _memory_summary(harness_rss_kb, idle, load, notes,
+                             samples_requested=args.samples)
     return build_result(parameters=args, startup_s=startup_s, latency=latency,
                         memory=memory, cold_start=cold, notes=notes,
                         created_at=created_at, commit=commit)

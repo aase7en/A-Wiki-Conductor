@@ -319,7 +319,8 @@ def _memory() -> dict:
     return {"harness_rss_kb": 1000,
             "idle": bench.summarize([_sample(1100, 0.5), _sample(1200, 0.7)]),
             "load": bench.summarize([_sample(1300, 12.0), _sample(1400, 15.0)]),
-            "app_rss_delta_kb": 150.0}
+            "app_rss_delta_kb": 150.0,
+            "load_samples_requested": 20, "markers": []}
 
 
 def injected_result(**overrides) -> dict:
@@ -341,7 +342,7 @@ def injected_result(**overrides) -> dict:
 def test_build_result_shape() -> None:
     result = injected_result()
     assert set(result) == TOP_LEVEL_KEYS
-    assert result["schema_version"] == 1
+    assert result["schema_version"] == 2
     assert result["created_at"] == "2026-12-07T01:02:03+00:00"
     assert result["commit"] == "0123456789abcdef"
     assert result["host"] == {"platform": "test-platform", "python": "3.11.0",
@@ -443,7 +444,9 @@ def test_main_never_prints_or_writes_the_token(tmp_path, monkeypatch, capsys) ->
         assert result["latency"][path]["errors"] == 0
     assert result["memory"]["harness_rss_kb"] == 1000
     assert result["memory"]["app_rss_delta_kb"] == 0
-    assert result["memory"]["load"]["count"] == 2
+    assert 1 <= result["memory"]["load"]["count"] <= 2
+    assert result["memory"]["load_samples_requested"] == 2
+    assert bench.LOAD_SAMPLES_INSUFFICIENT not in result["memory"]["markers"]
     assert bench.NO_TARGET_CLAIMS in result["notes"]
 
 
@@ -451,6 +454,7 @@ class _FakeProcess:
     def __init__(self) -> None:
         self.returncode = None
         self.calls: list[str] = []
+        self.pid = 424242
 
     def poll(self):
         return self.returncode
@@ -485,7 +489,13 @@ def test_cold_start_stops_the_subprocess_by_its_exact_pid(tmp_path, monkeypatch)
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     monkeypatch.setattr(bench, "COLD_START_INTERVAL_SECONDS", 0)
-    monkeypatch.setattr(bench, "sample_process", lambda pid=None: _sample(5000, 0.2))
+    sampled = []
+
+    def fake_sample(pid=None):
+        sampled.append(pid)
+        return _sample(5000, 0.2)
+
+    monkeypatch.setattr(bench, "sample_process", fake_sample)
     monkeypatch.setattr(bench, "_await_first_response", lambda port, proc, timeout: 401)
     result = bench.cold_start(log_path=tmp_path / "out" / "server.log")
     command, options = started[0]
@@ -496,6 +506,7 @@ def test_cold_start_stops_the_subprocess_by_its_exact_pid(tmp_path, monkeypatch)
     assert options["env"]["PYTHONPATH"].split(os.pathsep)[0] == str(bench.SOURCE)
     assert options["cwd"] == bench.ROOT
     assert result["startup_s"] >= 0
+    assert sampled == [424242] * bench.COLD_START_SAMPLES
     assert result["idle"] == {"count": bench.COLD_START_SAMPLES,
                               "rss_kb": {"min": 5000, "p50": 5000.0, "p95": 5000.0,
                                          "max": 5000},
@@ -529,6 +540,102 @@ def test_cold_start_kills_a_subprocess_that_ignores_terminate(monkeypatch) -> No
                               "cpu_percent": None}
     waited = f"wait:{bench.PROCESS_STOP_TIMEOUT_SECONDS}"
     assert process.calls == ["terminate", waited, "kill", waited]
+
+
+def test_idle_samples_passes_the_pid_to_every_sample(monkeypatch) -> None:
+    sampled = []
+    monkeypatch.setattr(bench, "sample_process",
+                        lambda pid=None: sampled.append(pid) or _sample(10, 0.1))
+    assert len(bench._idle_samples(3, 0, 4242)) == 3
+    assert sampled == [4242, 4242, 4242]
+    sampled.clear()
+    assert len(bench._idle_samples(2, 0)) == 2
+    assert sampled == [None, None]
+
+
+def test_measure_load_samples_only_while_the_workload_runs(monkeypatch) -> None:
+    args = bench.parse_args(["--requests", "200", "--concurrency", "2", "--samples", "50"])
+    sampled = []
+
+    def fake_sample(pid=None):
+        sampled.append(pid)
+        return _sample(1000, 12.0)
+
+    monkeypatch.setattr(bench, "sample_process", fake_sample)
+    with auth_server() as server:
+        instance = SimpleNamespace(port=server.server_address[1], token=TOKEN)
+        samples, results = bench._measure_load(instance, args)
+    assert 1 <= len(samples) < args.samples
+    assert sampled == [os.getpid()] * len(samples)
+    for path in (bench.SNAPSHOT_PATH, bench.MONITOR_SNAPSHOT_PATH):
+        assert (results[path]["requests"], results[path]["errors"]) == (200, 0)
+    assert len(server.requests) == 400
+
+
+def test_memory_summary_flags_a_short_load_window() -> None:
+    notes = []
+    short = bench._memory_summary(1000, [_sample(1100, 0.5)], [_sample(1300, 12.0)],
+                                  notes, samples_requested=20)
+    assert short["markers"] == [bench.LOAD_SAMPLES_INSUFFICIENT]
+    assert short["load_samples_requested"] == 20
+    assert any(note.startswith(bench.LOAD_SAMPLES_INSUFFICIENT) for note in notes)
+    notes = []
+    complete = bench._memory_summary(1000, [_sample(1100, 0.5)],
+                                     [_sample(1300, 12.0)] * 10, notes,
+                                     samples_requested=20)
+    assert complete["markers"] == []
+    assert bench.LOAD_SAMPLES_INSUFFICIENT not in " ".join(notes)
+    unflagged = bench._memory_summary(None, [_sample(None, None)], [], notes)
+    assert unflagged["markers"] == []
+    assert unflagged["load_samples_requested"] is None
+
+
+def _fake_package(root: Path, marker: str) -> Path:
+    package = root / "a_conductor"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(f"MARKER = {marker!r}\n", encoding="utf-8")
+    (package / "web_api.py").write_text(
+        f"from . import MARKER\nORIGIN = {marker!r}\n", encoding="utf-8")
+    return root
+
+
+@contextmanager
+def _fresh_a_conductor() -> Iterator[None]:
+    def owned() -> list[str]:
+        return [name for name in sys.modules
+                if name == "a_conductor" or name.startswith("a_conductor.")]
+
+    saved = {name: sys.modules[name] for name in owned()}
+    for name in saved:
+        del sys.modules[name]
+    try:
+        yield
+    finally:
+        for name in owned():
+            del sys.modules[name]
+        sys.modules.update(saved)
+
+
+def test_import_web_api_resolves_the_measured_checkout_first(tmp_path, monkeypatch) -> None:
+    foreign = _fake_package(tmp_path / "foreign", "foreign")
+    measured = _fake_package(tmp_path / "measured", "measured")
+    monkeypatch.setattr(bench, "SOURCE", measured)
+    with _fresh_a_conductor():
+        monkeypatch.syspath_prepend(str(foreign))
+        web_api = bench._import_web_api()
+        assert web_api.ORIGIN == "measured"
+        assert sys.path[0] == str(measured)
+
+
+def test_import_web_api_rejects_a_module_from_outside_the_checkout(
+        tmp_path, monkeypatch) -> None:
+    foreign = _fake_package(tmp_path / "foreign", "foreign")
+    monkeypatch.syspath_prepend(str(foreign))
+    with _fresh_a_conductor():
+        import a_conductor.web_api
+        monkeypatch.setattr(bench, "SOURCE", tmp_path / "measured")
+        with pytest.raises(bench.MeasuredSourceError, match="src directory"):
+            bench._import_web_api()
 
 
 @pytest.mark.skipif(not os.environ.get("A_CONDUCTOR_BENCH_LIVE"),
