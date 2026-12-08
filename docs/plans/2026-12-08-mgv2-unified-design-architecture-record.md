@@ -17,7 +17,7 @@ Source key: the durable origin and the state at this head of every input file ci
 | `plan-phase4-excerpt.md` | Phase 4 table and binding decisions D10 to D12 of the Master Goal V2 plan (Kilo plan `1796654081553-master-goal-v2-p0-p6-execution-plan`), raised for issue #790 / WO-P1-790; the plan is not a repository file (docs/work-orders/WO-P1-803-unified-design.md, Authority and scope) | Not a repository file. Its Phase 4 table is restated in the Deliverable table of `docs/work-orders/WO-P1-803-unified-design.md`; the D10 to D12 wording is cited to the plan itself |
 | `v2-roadmap-section15.md` | Section 15 of `docs/plans/2026-11-13-sunday-family-unified-dashboard-routing-roadmap.md`, as proposed in PR #799 | PR #799 is open, not merged at this head: the section is a proposal, and every statement cited to it rests on a proposed section |
 | `pr754-rust-ui-feasibility.md` | The body of PR #754 | Parked, a foreign lane that is read and never edited (docs/work-orders/WO-P1-803-unified-design.md, Checkpoint); proposal only |
-| `research-facts.md` | The first docstring line of each module under `src/a_conductor/`, gathered read-only for `docs/work-orders/WO-P1-803-unified-design.md` (its Checkpoint) | A fact sheet on an ignored surface; any line can be checked against the module file itself |
+| `research-facts.md` | The first docstring line of each module under `src/a_conductor/`, gathered read-only for `docs/work-orders/WO-P1-803-unified-design.md` (its Checkpoint); the Hermes rows of §8 come from a Hermes Agent clone at commit `0f459803909560c4b2cfd4e4d9dd83e63fbf49ce` (research-facts.md; docs/work-orders/WO-P1-803-unified-design.md, Checkpoint) | A fact sheet on an ignored surface; any line can be checked against the module file itself |
 
 ## 1. Stance
 
@@ -36,7 +36,7 @@ The single authorities and the modules that hold them today (quoted descriptions
 
 | Authority | Module today | What it holds |
 |---|---|---|
-| Work order and claim authority | No module: the issue-bound Work Order and claim record (AGENTS.md, Development discipline; PROJECT-GRAPH.yaml `claim_before_product_or_source_mutation`); `awiki_claim_reader.py` is its read adapter only | Every multi-step implementation chunk has a work order; a lane is classified and claimed before any product or source mutation (AGENTS.md, Development discipline) |
+| Work order and claim authority | No module: the issue-bound Work Order and claim record (AGENTS.md, Development discipline; PROJECT-GRAPH.yaml `claim_before_product_or_source_mutation`); `awiki_claim_reader.py` is its read adapter only | Every multi-step implementation chunk has a work order; a lane is classified and claimed before any product or source mutation (AGENTS.md, Development discipline and startup path) |
 | Command admission | `command_gateway.py` | Read in full: pure, no I/O; one consequential operator command becomes a typed ADMIT bound to the exact evidence set or a typed DENY; the intent is derived from the action class, never from the caller's label; observed worktree identity is the only truth; MUTATE needs an active lease covering the whole scope, a safe dedupe decision and a fence held here |
 | Repository claim, read adapter | `awiki_claim_reader.py` | "Read-only #551 adapter; a satisfied claim is not runtime mutation authority." |
 | Provider execution authority | `provider_execution_authority.py` | "Immutable provider-execution authority derived from exact task-contract bytes." |
@@ -132,7 +132,7 @@ The stance is fixed by the plan (D10) and is not reopened here: Strangler Fig on
 
 ### Baseline and gates
 
-Baseline: the WP-0.2 baseline (#801) is to be treated as the evidence of record for performance, to be quoted only as measurements with its stated variance, never as targets. This is an instruction of the drafting brief that neither the plan excerpt nor `docs/work-orders/WO-P1-803-unified-design.md` carries, so it is recorded as an instruction, not as a sourced fact; the baseline itself is #801. Its figures are not in this lane's read set, so this record quotes no number; any later use takes them from #801 with that variance. Its figures are not in this lane's read set, so this record quotes no number; any later use takes them from #801 with that variance.
+Baseline: the WP-0.2 baseline (#801) is to be treated as the evidence of record for performance, to be quoted only as measurements with its stated variance, never as targets. This is an instruction of the drafting brief that neither the plan excerpt nor `docs/work-orders/WO-P1-803-unified-design.md` carries, so it is recorded as an instruction, not as a sourced fact; the baseline itself is #801. Its figures are not in this lane's read set, so this record quotes no number; any later use takes them from #801 with that variance.
 
 v2-roadmap-section15.md carries no list titled "Phase 5". The gates it records, which any later mutation must pass, are:
 
