@@ -27,7 +27,12 @@ Method (WO-P1-801, issue #801; WP-0.2 of Master Goal V2):
    ``memory.load_samples_requested`` the number asked for, and
    ``memory.markers`` carries ``LOAD_SAMPLES_INSUFFICIENT`` when fewer than
    half of the requested samples fell inside the workload (raise ``--requests``
-   to lengthen it).
+   to lengthen it). The first load sample is taken as the workload starts,
+   before any request has been answered. CPU figures are ``ps`` ``pcpu`` as
+   the platform reports it (a decaying average on macOS, a since-launch
+   average on procps), so they are not instantaneous utilisation; for a
+   process that has just started, ``cold_start.idle.cpu_percent`` is dominated
+   by start-up and must not be read as idle CPU.
 4. Latency: P50, P95 and maximum of both snapshot endpoints over real loopback
    HTTP under that workload, one persistent connection per client thread.
 5. Cold start of the real entry point (secondary): ``python -m
@@ -135,7 +140,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--idle-seconds", type=_non_negative_float, default=3.0,
                         help="length of the idle sampling window in seconds")
     parser.add_argument("--samples", type=_positive_int, default=20,
-                        help="process samples taken in each sampling window")
+                        help="process samples requested in each sampling window; the "
+                             "load window stops when the workload ends (reported as "
+                             "memory.load_samples_requested and memory.load.count)")
     parser.add_argument("--out", default=DEFAULT_OUT,
                         help="output root directory (default: %(default)s)")
     parser.add_argument("--skip-cold-start", action="store_true",
@@ -305,11 +312,12 @@ def _import_web_api():
     sys.path[:] = [source] + [entry for entry in sys.path if entry != source]
     from a_conductor import web_api
     if not _is_inside(web_api, SOURCE):
+        origin = getattr(web_api, "__file__", None) or "an unknown location"
         raise MeasuredSourceError(
-            "a_conductor.web_api did not resolve from this checkout's src directory; "
-            "an installed or already imported copy is not the measured build. Start "
-            "the script with this checkout first on PYTHONPATH, or without an "
-            "installed a_conductor")
+            f"a_conductor.web_api resolved from {origin}, not from the measured "
+            f"source tree {Path(SOURCE).resolve()}; an already imported copy is not "
+            "the measured build. Start the process with this checkout first on "
+            "PYTHONPATH")
     return web_api
 
 

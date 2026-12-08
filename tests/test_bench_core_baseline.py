@@ -562,6 +562,7 @@ def test_measure_load_samples_only_while_the_workload_runs(monkeypatch) -> None:
         return _sample(1000, 12.0)
 
     monkeypatch.setattr(bench, "sample_process", fake_sample)
+    monkeypatch.setattr(bench, "LOAD_SAMPLE_INTERVAL_SECONDS", 1.0)
     with auth_server() as server:
         instance = SimpleNamespace(port=server.server_address[1], token=TOKEN)
         samples, results = bench._measure_load(instance, args)
@@ -634,7 +635,7 @@ def test_import_web_api_rejects_a_module_from_outside_the_checkout(
     with _fresh_a_conductor():
         import a_conductor.web_api
         monkeypatch.setattr(bench, "SOURCE", tmp_path / "measured")
-        with pytest.raises(bench.MeasuredSourceError, match="src directory"):
+        with pytest.raises(bench.MeasuredSourceError, match="measured source tree"):
             bench._import_web_api()
 
 
