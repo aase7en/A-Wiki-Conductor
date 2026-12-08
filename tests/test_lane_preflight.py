@@ -467,6 +467,24 @@ def test_punctuation_retry_needs_a_missing_path(repo: _Repo) -> None:
     assert report.named_counts == {note: 1}
 
 
+def test_punctuation_retry_does_not_probe_outside_the_worktree(
+    repo: _Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probed: list[str] = []
+
+    def spy(raw: str) -> bool:
+        probed.append(raw)
+        return False
+
+    monkeypatch.setattr(preflight, "_exact_name_exists", spy)
+    token = "//host-unreachable.example/share/x.md"
+    objective = _objective(repo.worktree, [NOTE], [NEW]) + f"See {token}\n"
+    _write_packet(repo, [NOTE], [NEW], objective=objective)
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    assert report.failures == [f"objective names a non-manifest path: {token}"]
+    assert probed == []
+
+
 def test_runs_carve_out_needs_git_ignore(repo: _Repo, tmp_path: Path) -> None:
     _write(repo.worktree / "runs" / "input.md", "input\n")
     _write_packet(repo, [NOTE, "runs/input.md"], [NEW])
@@ -516,6 +534,26 @@ def test_runs_symbolic_links_are_rejected(repo: _Repo, tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     _write(outside / "x.md", "x\n")
     os.symlink(outside, repo.worktree / "runs" / "data")
+    _write_packet(repo, [NOTE, "runs/data/x.md"], [NEW])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    expected = "READ path escapes the worktree through a link: runs/data/x.md"
+    assert report.failures == [expected]
+
+    _write_packet(repo, [NOTE], ["runs/data/new.md"])
+    report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
+    expected = "EDIT path escapes the worktree through a link: runs/data/new.md"
+    assert report.failures == [expected]
+    assert "runs/data/new.md" not in report.blobs
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
+def test_runs_junction_is_rejected_on_windows(repo: _Repo, tmp_path: Path) -> None:
+    import _winapi
+
+    outside = tmp_path / "outside"
+    _write(outside / "x.md", "x\n")
+    (repo.worktree / "runs").mkdir(parents=True, exist_ok=True)
+    _winapi.CreateJunction(str(outside), str(repo.worktree / "runs" / "data"))
     _write_packet(repo, [NOTE, "runs/data/x.md"], [NEW])
     report = preflight.run_preflight(repo.attempt, repo.worktree, repo.head)
     expected = "READ path escapes the worktree through a link: runs/data/x.md"

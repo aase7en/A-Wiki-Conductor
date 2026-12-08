@@ -217,6 +217,10 @@ def check_files(
         elif disk.is_symlink() or disk.exists():
             failures.append(f"EDIT path is not a regular file: {rel}")
         else:
+            parent = disk.parent.resolve()
+            if parent != worktree and worktree not in parent.parents:
+                failures.append(f"EDIT path escapes the worktree through a link: {rel}")
+                continue
             if rel.startswith("runs/") and not _is_ignored(worktree, rel):
                 failures.append(f"EDIT path under runs/ is not ignored by git: {rel}")
             if not disk.parent.is_dir():
@@ -247,12 +251,22 @@ def _named_key(key: str | None, manifest: set[str]) -> str | None:
     return key
 
 
+def _exact_name_exists(raw: str) -> bool:
+    """Return whether the last component of raw is stored under that literal name."""
+    parent, name = os.path.split(raw)
+    try:
+        return name in os.listdir(parent)
+    except OSError:
+        return False
+
+
 def _resolve_token(raw: str, worktree: Path, manifest: set[str]) -> tuple[str, str | None]:
     """Return the token as counted and its key; a token that exists is never retried."""
-    key = _named_key(_manifest_key(raw, worktree), manifest)
+    lexical = _manifest_key(raw, worktree)
+    key = _named_key(lexical, manifest)
     if key is not None:
         return raw, key
-    if os.path.lexists(raw):
+    if lexical is not None and lexical != "." and _exact_name_exists(raw):
         return raw, None
     token = raw.rstrip(TOKEN_SUFFIX)
     if token != raw:
