@@ -2,7 +2,7 @@
 
 Identity schema: GITHUB_ISSUE_V1
 Issue: #798
-Status: IMPLEMENTED_REVIEWED / CI_PENDING — Goals B1–B3 done, independent exact-SHA review PASS WITH SHOULD-FIX; MERGE_READY is declared on #798 once exact-head CI is green; GPT integrator merge pending
+Status: IMPLEMENTED_REVIEWED — automated-review finding repaired, independent review PASS; MERGE_READY is declared on #798 once exact-head CI is green; GPT integrator merge pending
 Risk: R2 binding coordination-policy docs + contract tests; no source, runtime, provider, security or acceptance-authority change
 Topology: CONTROL_PLANE_ONLY
 
@@ -12,7 +12,7 @@ Parent #790 (Master Goal V2 roadmap amendment) and operator checkpoint #771. Pha
 
 - Authority and execution repository: aase7en/A-Wiki-Conductor.
 - Base: `origin/main@8f5e3a8daf27987ec3d45de6f13737ba6c349925`; branch `feat/wo-p1-798-protocol-simplification`.
-- Isolated full-history Mac worktree: `/Volumes/MAC_WORK/DevWorkspace/Github/AWC-wo798-protocol-batch` (not shallow, clean at bootstrap).
+- Isolated full-history Mac worktree `AWC-wo798-protocol-batch` beside the canonical checkout (not shallow, clean at bootstrap).
 - Allowed scope — exact paths, sequential Goals, commit after each:
 
 | Goal | EDIT | READ |
@@ -58,3 +58,5 @@ The orchestrator pre-applies the routing candidate before B1 and the NightShift 
 - Residuals for the integrator: (1) `references/multidevice.md` still names RDC as the primary macOS surface while A-Faster prefers a verified `SundayMCP Mac` — outside this WO's EDIT scope, needs a scope extension or its own WO; (2) S-9, pre-existing test-pinned GLM-5.3 quota wording in A-Faster (`UPSTREAM_PROVIDER_READINESS`), is the subject of WO-P1-792 A1; (3) the GLM-5.4 execution-first pointer records the operator decision in WO-P1-792 and keeps the quota paragraph binding until that sequence is admitted; (4) the pre-dispatch gate lists still differ between routing section 2A, A-FastTask step 3 and `references/conductor.md` — no home decided.
 - Lane mechanics observed (evidence behind the completion-semantics text): an all-upfront planning turn at `max` ends in a reasoning-only length stop; every process exit pauses the native goal; a text-only turn ends the prompt loop; request-rate limits (`1302`) cut long lanes, so lanes run sequentially under a bounded foreground wait.
 - Replay safety: do not re-run Goals B1–B3; lane evidence is under `runs/WO-P1-798/{B1,B2,B3,REVIEW,REPAIR}/` on the executor machine. Next safe action: exact-head CI, then `MERGE_READY` on #798; integrator consistency check and merge.
+- 2026-12-08 automated review of PR #800: one finding (P2). The pass-through text derived `NO_INDEPENDENT_READY_WORK` from a lane-local dependency state, contradicting `classify_utilization()`, which adds that blocker only when idle capacity exceeds the independent READY candidates. The protocol bullet and the A-Faster paragraph now take both markers from the classifier's verdict; a dependency-blocked lane names its blocker and does not report `NO_INDEPENDENT_READY_WORK` from its own state. No test changed.
+- 2026-12-08 work-order hygiene: the local absolute worktree path is replaced by the worktree name; no local filesystem path or machine name remains in this file.

@@ -144,12 +144,16 @@ never manufacture work and never relax the active `3 mutable + 1 review`
 compute budget. Accepted Issue #537 changes claimed continuity capacity only
 (up to 2 borrowed mutable claims), not this active-compute ceiling.
 
-Truthful pass-through (protocol section 3 "One admitted multi-phase Goal"): a
-lane that is dependency-blocked passes through `NO_INDEPENDENT_READY_WORK`; a
+Truthful pass-through (protocol section 3 "One admitted multi-phase Goal"): both
+markers come from the classifier's verdict over the whole frontier, never from
+one lane's own state. Pass through `NO_INDEPENDENT_READY_WORK` only when that
+verdict carries it (idle capacity exceeds the independent READY candidates); a
 lane with independent READY work that is not being dispatched passes through
-`AUTO_REFILL_REQUIRED`. Until an executable auto-refill (Issue #549) is
-accepted and deployed, `AUTO_REFILL_REQUIRED` is a truthful report to the
-integrator, never a claim of unattended or 24-hour continuation.
+`AUTO_REFILL_REQUIRED`. A lane that is dependency-blocked names its blocker; its
+blocked state alone never yields `NO_INDEPENDENT_READY_WORK`. Until an
+executable auto-refill (Issue #549) is accepted and deployed,
+`AUTO_REFILL_REQUIRED` is a truthful report to the integrator, never a claim of
+unattended or 24-hour continuation.
 
 ### Activation receipt — tasking vs explanation
 
