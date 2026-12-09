@@ -14,26 +14,28 @@ that started it, and returns at once. It claims the receipt path
 <attempt-dir>/launch-receipt.json before any process exists (a file, not a lane
 claim), so a second start on the same attempt directory is refused. The wrapper
 acts only on a receipt that names it: its own PID and the token that start made.
-Before every write it checks that the receipt on disk still names it. Once it does
-not, the wrapper writes nothing more for the rest of its life: it still waits for
-its child and exits with the child's return code. The receipt is the record later
-commands read. The child's output is appended to <attempt-dir>/child-stdout.log
-and child-stderr.log. The script writes only inside the attempt directory and
-never in the work tree.
+Before every write it checks that the receipt on disk still names it. A receipt
+that cannot be read at that moment is asked again for as long as a write is
+retried; one that is missing, names another wrapper or carries another token is
+lost at once. Once the receipt is lost, the wrapper writes the receipt no more
+for the rest of its life (the child's output keeps appending to the two logs): it
+still waits for its child and exits with the child's return code. The receipt is
+the record later commands read. The child's output is appended to
+<attempt-dir>/child-stdout.log and child-stderr.log. The script writes only
+inside the attempt directory and never in the work tree.
 
 The state field of the receipt is descriptive. The state answers come from the
 exit code and the spawn error in the receipt and from what the operating system
 reports about the wrapper. The creation time observed for the wrapper's PID must
-equal the recorded one, so a reused PID is never taken for the wrapper. That time
-is observed with the zone pinned to UTC, because the package's observation
-depends on the zone on POSIX.
+equal the recorded one, so a reused PID is never taken for the wrapper; a
+recorded time of null answers UNKNOWN. That time is observed with the zone
+pinned to UTC, because the package's observation depends on the zone on POSIX.
 
 status answers RUNNING, EXITED or UNKNOWN. wait is bounded: a timeout is reported
 as recovery required and nothing is killed. reconcile prints one JSON object,
 then the status line. The labels it reports are candidates for the orchestrator
-and never evidence of anything. Of the three labels, only PROVIDER_STREAM_ERROR
-records a line that shows an error; RATE_LIMITED_CANDIDATE and
-QUOTA_EXHAUSTED_CANDIDATE are candidates that the orchestrator checks.
+and never evidence of anything: all three are candidates, and only
+PROVIDER_STREAM_ERROR is named without the ending.
 
 status returns 0 when the lane exited with code 0, 1 when it exited with another
 code or with a spawn error, 2 while it runs, 3 when its state is unknown or the
@@ -42,10 +44,12 @@ receipt exists but cannot be read, and 4 when there is no receipt. start returns
 value status would return. The wrapper exits with 97 when no receipt names it,
 with 98 when the child cannot be started, otherwise with the child's return code.
 
-Two limits are recorded here. On Windows the wrapper is not detached from a job
+Three limits are recorded here. On Windows the wrapper is not detached from a job
 object that ends with its host, so a host that ends the job of each command takes
-the wrapper with it. The token travels on the wrapper's command line and is
-stored in the receipt in clear text, under runs/, like the command's arguments.
+the wrapper with it. Between the ownership check and the replace of one write
+there is a window of milliseconds that no lock closes. The token travels on the
+wrapper's command line and is stored in the receipt in clear text, under runs/,
+like the command's arguments.
 
 This launcher never relaunches, schedules, retries, queues, claims a lane or
 leases anything, and it never signals the wrapper or the child.
@@ -251,8 +255,6 @@ def _fsync_directory(directory: Path) -> None:
 
 def _fill_temporary(descriptor: int, receipt: dict) -> None:
     """Write and flush the receipt into the open temporary file."""
-    if hasattr(os, "fchmod"):
-        os.fchmod(descriptor, 0o644)
     try:
         handle = os.fdopen(descriptor, "wb")
     except BaseException:
@@ -286,7 +288,9 @@ def write_receipt(path: Path, receipt: dict) -> None:
 
     Every write uses a temporary file of its own, so two writers never share
     one. The replace is retried for a short while because Windows refuses it
-    while another process has the receipt open for reading.
+    while another process has the receipt open for reading. A write that is
+    interrupted can leave a temporary file launch-receipt.json.<random>.tmp
+    beside the receipt; nothing reads it.
     """
     path = Path(path)
     descriptor, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
@@ -310,6 +314,23 @@ def _remove_quietly(path: Path) -> None:
         os.remove(path)
     except OSError:
         pass
+
+
+def _remove_with_retry(path: Path) -> bool:
+    """Remove a file, retrying for as long as a write is retried; False when it is still there."""
+    deadline = time.monotonic() + WRITE_RETRY_FOR_SECONDS
+    while True:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            pass
+        if not Path(path).exists():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(WRITE_RETRY_SECONDS)
 
 
 def _claim_receipt(path: Path, receipt: dict) -> None:
@@ -437,8 +458,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     try:
         write_receipt(receipt_file, receipt)
     except (OSError, ValueError):
-        _remove_quietly(receipt_file)
+        removed = _remove_with_retry(receipt_file)
         shown = f"receipt not written; wrapper {wrapper.pid} exits on its own"
+        if not removed:
+            shown = "receipt not written and not removed; remove it by hand"
         print(f"LANE_REFUSED {shown}")
         return REFUSED_CODE
     seen = 1 if observed else 0
@@ -457,13 +480,30 @@ def _names_this_wrapper(receipt: dict, token: str) -> bool:
     return receipt.get("token") == token
 
 
-def still_owns(receipt_path: Path, token: str) -> bool:
-    """Tell whether the receipt on disk still names this wrapper and carries the token."""
+OWNED = "owned"
+LOST = "lost"
+UNREADABLE = "unreadable"
+
+
+def ownership(receipt_path: Path, token: str) -> str:
+    """Tell whether the receipt is this wrapper's, is no longer its own, or cannot be read.
+
+    A receipt that is missing, names another wrapper or carries another token is
+    lost at once. One that exists but cannot be read at that moment is only
+    unreadable: it is asked again before anything is decided.
+    """
+    if not Path(receipt_path).exists():
+        return LOST
     try:
         receipt = read_receipt(receipt_path)
     except Exception:
-        return False
-    return _names_this_wrapper(receipt, token)
+        return UNREADABLE
+    return OWNED if _names_this_wrapper(receipt, token) else LOST
+
+
+def still_owns(receipt_path: Path, token: str) -> bool:
+    """Tell whether the receipt on disk names this wrapper and carries the token."""
+    return ownership(receipt_path, token) == OWNED
 
 
 def _await_receipt(receipt_file: Path, token: str) -> dict | None:
@@ -485,19 +525,31 @@ def _await_receipt(receipt_file: Path, token: str) -> dict | None:
         time.sleep(RECEIPT_POLL_SECONDS)
 
 
-def _write_as_owner(receipt_file: Path, receipt: dict, token: str, retried: bool) -> bool:
-    """Write the receipt while it still names this wrapper; False once it does not."""
+def _write_as_owner(receipt_file: Path, receipt: dict, token: str, retried: bool) -> str:
+    """Write the receipt while it still names this wrapper.
+
+    The answer is LOST when the receipt is no longer this wrapper's, and nothing
+    may be written again. It is UNREADABLE when the receipt could not be read in
+    time: that write is skipped and a later one may still succeed.
+    """
     deadline = time.monotonic() + WRITE_RETRY_FOR_SECONDS
     while True:
-        if not still_owns(receipt_file, token):
-            return False
+        state = ownership(receipt_file, token)
+        if state == LOST:
+            return LOST
+        if state == UNREADABLE:
+            if not retried or time.monotonic() >= deadline:
+                return UNREADABLE
+            time.sleep(WRITE_RETRY_SECONDS)
+            continue
         try:
             write_receipt(receipt_file, receipt)
-            return True
         except (OSError, ValueError):
             if not retried or time.monotonic() >= deadline:
-                return True
+                return OWNED
             time.sleep(WRITE_RETRY_SECONDS)
+            continue
+        return OWNED
 
 
 def _record_spawn_error(
@@ -534,10 +586,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     owner = True
 
     def write(receipt_dict: dict, retried: bool) -> None:
-        """Write while the receipt still names this wrapper; never again afterwards."""
+        """Write while the receipt still names this wrapper; never again once it is lost."""
         nonlocal owner
         if owner:
-            owner = _write_as_owner(receipt_file, receipt_dict, args.token, retried)
+            outcome = _write_as_owner(receipt_file, receipt_dict, args.token, retried)
+            if outcome == LOST:
+                owner = False
 
     _record_own_identity(receipt, write)
     try:
@@ -553,6 +607,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if sys.platform == "win32":
         options["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
+        if ownership(receipt_file, args.token) == LOST:
+            return WRAPPER_NO_RECEIPT_CODE
         try:
             child = subprocess.Popen(
                 argv,

@@ -752,11 +752,21 @@ def test_wrapper_stops_writing_when_the_receipt_no_longer_names_it(
     assert (repo.attempt / "child-stderr.log").exists()
 
 
-def test_null_creation_time_never_answers_running(tmp_path: Path) -> None:
+def test_null_creation_time_never_answers_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None against none must not read as a match: the observation reports null too."""
+
+    def observe(pid: int) -> dict:
+        return {"pid": pid, "created_epoch_ms": None, "executable": "x", "parent_pid": 0}
+
+    monkeypatch.setattr(launch, "observe_identity", observe)
     attempt = tmp_path / "null-created"
     _hand_receipt(attempt, os.getpid(), None)
-    receipt = launch.read_receipt(attempt / RECEIPT)
+    path = attempt / RECEIPT
+    receipt = launch.read_receipt(path)
     assert launch.lane_state(receipt, None) == ("UNKNOWN", None)
+    assert launch.lane_state(receipt, path) == ("UNKNOWN", None)
 
 
 def test_still_owns_needs_pid_and_token(tmp_path: Path) -> None:
@@ -771,3 +781,122 @@ def test_still_owns_needs_pid_and_token(tmp_path: Path) -> None:
     assert launch.still_owns(path, token) is False
     missing = tmp_path / "missing" / RECEIPT
     assert launch.still_owns(missing, token) is False
+
+
+def test_wrapper_exits_when_its_placeholder_is_removed(repo: _Repo, tmp_path: Path) -> None:
+    """The wrapper's half of a failed start: no receipt names it, so nothing starts."""
+    attempt = tmp_path / "removed-placeholder"
+    attempt.mkdir()
+    path = attempt / RECEIPT
+    placeholder = {
+        "schema": 1,
+        "run_id": None,
+        "worktree": str(repo.worktree),
+        "head": None,
+        "argv": [],
+        "argv_digest": "",
+        "started_epoch_ms": 0,
+        "token": TOKEN,
+        "wrapper": None,
+        "child": None,
+        "state": "STARTING",
+        "exit_code": None,
+        "ended_epoch_ms": None,
+        "spawn_error": None,
+    }
+    path.write_text(json.dumps(placeholder), encoding="utf-8")
+    command = [
+        sys.executable,
+        str(SCRIPT),
+        "__run",
+        "--receipt",
+        str(path),
+        "--worktree",
+        str(repo.worktree),
+        "--token",
+        TOKEN,
+        "--",
+        *_sleep(1),
+    ]
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    time.sleep(1.0)
+    path.unlink()
+    out, err = process.communicate(timeout=60)
+    assert process.returncode == 97
+    assert out == ""
+    assert err == ""
+    assert [entry.name for entry in attempt.iterdir()] == []
+
+
+def test_unreadable_receipt_is_asked_again_before_the_wrapper_gives_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One unreadable moment is not a lost receipt; a receipt that stays unreadable skips writes."""
+    token = "a" * 32
+    attempt = tmp_path / "unreadable"
+    _hand_receipt(attempt, os.getpid(), None, token=token)
+    path = attempt / RECEIPT
+    good = launch.read_receipt(path)
+    answers: list = [ValueError("mid-replace"), ValueError("mid-replace"), good]
+
+    def flaky(target: Path) -> dict:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(launch, "read_receipt", flaky)
+    assert launch.ownership(path, token) == launch.UNREADABLE
+    assert launch.ownership(path, token) == launch.UNREADABLE
+    assert launch.ownership(path, token) == launch.OWNED
+
+    def always(target: Path) -> dict:
+        raise ValueError("mid-replace")
+
+    monkeypatch.setattr(launch, "read_receipt", always)
+    monkeypatch.setattr(launch, "WRITE_RETRY_FOR_SECONDS", 0.3)
+    assert launch._write_as_owner(path, good, token, True) == launch.UNREADABLE
+    assert launch._write_as_owner(path, good, token, False) == launch.UNREADABLE
+
+
+def test_start_retries_the_removal_of_a_claimed_receipt(
+    repo: _Repo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused removal is tried again; one that keeps failing is reported, not hidden."""
+    real_remove = os.remove
+
+    def fail(path: Path, receipt: dict) -> None:
+        raise OSError("the receipt cannot be written")
+
+    def spawn(wrapper_argv: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(pid=os.getpid())
+
+    refusals = [PermissionError("open elsewhere")]
+
+    def flaky_remove(target: Path) -> None:
+        if refusals:
+            raise refusals.pop(0)
+        real_remove(target)
+
+    def always_refuse(target: Path) -> None:
+        raise PermissionError("open elsewhere")
+
+    monkeypatch.setattr(launch, "write_receipt", fail)
+    monkeypatch.setattr(launch, "spawn_wrapper", spawn)
+    monkeypatch.setattr(launch.os, "remove", flaky_remove)
+    code = launch.main([*repo.start(), "--", *_child("pass")])
+    out = capsys.readouterr().out
+    assert code == 3
+    expected = f"LANE_REFUSED receipt not written; wrapper {os.getpid()} exits on its own"
+    assert out.strip() == expected
+    assert not repo.receipt.exists()
+
+    monkeypatch.setattr(launch.os, "remove", always_refuse)
+    monkeypatch.setattr(launch, "WRITE_RETRY_FOR_SECONDS", 0.3)
+    code = launch.main([*repo.start(), "--", *_child("pass")])
+    out = capsys.readouterr().out
+    assert code == 3
+    assert out.strip() == "LANE_REFUSED receipt not written and not removed; remove it by hand"
+    assert repo.receipt.exists()
