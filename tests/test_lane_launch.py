@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -857,8 +858,68 @@ def test_unreadable_receipt_is_asked_again_before_the_wrapper_gives_up(
 
     monkeypatch.setattr(launch, "read_receipt", always)
     monkeypatch.setattr(launch, "WRITE_RETRY_FOR_SECONDS", 0.3)
+    begun = time.monotonic()
     assert launch._write_as_owner(path, good, token, True) == launch.UNREADABLE
+    assert time.monotonic() - begun >= 0.3
     assert launch._write_as_owner(path, good, token, False) == launch.UNREADABLE
+
+
+def test_wrapper_never_writes_again_once_the_receipt_names_another(
+    tmp_path: Path,
+) -> None:
+    """The latch: once the receipt names another wrapper, no later write happens."""
+    token = "a" * 32
+    attempt = tmp_path / "latched"
+    _hand_receipt(attempt, os.getpid(), None, token=token, state="STARTING")
+    path = attempt / RECEIPT
+    other = {**launch.read_receipt(path), "token": "b" * 32}
+    timer = threading.Timer(
+        0.6, lambda: path.write_text(json.dumps(other), encoding="utf-8")
+    )
+    timer.start()
+    arguments = [
+        "__run",
+        "--receipt",
+        str(path),
+        "--worktree",
+        str(tmp_path),
+        "--token",
+        token,
+        "--",
+        *_sleep(2),
+    ]
+    args = launch.build_parser().parse_args(arguments)
+    try:
+        code = launch.cmd_run(args)
+    finally:
+        timer.cancel()
+        timer.join()
+    assert code == 0
+    assert launch.read_receipt(path)["token"] == "b" * 32
+
+
+def test_ownership_and_removal_survive_an_erroring_file_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A presence that cannot be established is not a missing receipt, and not a removal."""
+
+    def refuse(self: Path) -> bool:
+        raise OSError("the file system does not answer")
+
+    def never_remove(target: Path) -> None:
+        raise PermissionError("open elsewhere")
+
+    token = "a" * 32
+    attempt = tmp_path / "erroring"
+    _hand_receipt(attempt, os.getpid(), None, token=token)
+    path = attempt / RECEIPT
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "exists", refuse)
+        assert launch.ownership(path, token) == launch.UNREADABLE
+        patched.setattr(launch.os, "remove", never_remove)
+        monkeypatch.setattr(launch, "WRITE_RETRY_FOR_SECONDS", 0.3)
+        assert launch._remove_with_retry(path) is False
+    assert path.exists()
 
 
 def test_start_retries_the_removal_of_a_claimed_receipt(

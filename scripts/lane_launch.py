@@ -326,7 +326,11 @@ def _remove_with_retry(path: Path) -> bool:
             return True
         except OSError:
             pass
-        if not Path(path).exists():
+        try:
+            present = Path(path).exists()
+        except OSError:
+            present = True
+        if not present:
             return True
         if time.monotonic() >= deadline:
             return False
@@ -490,9 +494,14 @@ def ownership(receipt_path: Path, token: str) -> str:
 
     A receipt that is missing, names another wrapper or carries another token is
     lost at once. One that exists but cannot be read at that moment is only
-    unreadable: it is asked again before anything is decided.
+    unreadable: it is asked again before anything is decided. A presence that
+    cannot be established counts as unreadable, never as missing.
     """
-    if not Path(receipt_path).exists():
+    try:
+        present = Path(receipt_path).exists()
+    except OSError:
+        return UNREADABLE
+    if not present:
         return LOST
     try:
         receipt = read_receipt(receipt_path)
