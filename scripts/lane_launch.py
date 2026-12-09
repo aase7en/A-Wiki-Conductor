@@ -317,7 +317,10 @@ def _remove_quietly(path: Path) -> None:
 
 
 def _remove_with_retry(path: Path) -> bool:
-    """Remove a file, retrying for as long as a write is retried; False when it is still there."""
+    """Remove a file, retrying for as long as a write is retried.
+
+    The answer is False when the file is still there or when that cannot be seen.
+    """
     deadline = time.monotonic() + WRITE_RETRY_FOR_SECONDS
     while True:
         try:

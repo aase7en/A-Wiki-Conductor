@@ -873,10 +873,21 @@ def test_wrapper_never_writes_again_once_the_receipt_names_another(
     _hand_receipt(attempt, os.getpid(), None, token=token, state="STARTING")
     path = attempt / RECEIPT
     other = {**launch.read_receipt(path), "token": "b" * 32}
-    timer = threading.Timer(
-        0.6, lambda: path.write_text(json.dumps(other), encoding="utf-8")
-    )
-    timer.start()
+
+    def replace_once_running() -> None:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            try:
+                current = launch.read_receipt(path)
+            except ValueError:
+                current = None
+            if current is not None and current.get("state") == "RUNNING":
+                path.write_text(json.dumps(other), encoding="utf-8")
+                return
+            time.sleep(0.02)
+
+    worker = threading.Thread(target=replace_once_running)
+    worker.start()
     arguments = [
         "__run",
         "--receipt",
@@ -892,10 +903,43 @@ def test_wrapper_never_writes_again_once_the_receipt_names_another(
     try:
         code = launch.cmd_run(args)
     finally:
-        timer.cancel()
-        timer.join()
+        worker.join()
     assert code == 0
     assert launch.read_receipt(path)["token"] == "b" * 32
+
+
+def test_an_unreadable_write_is_not_the_last(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One unreadable answer skips one write; the final record is still written."""
+    token = "a" * 32
+    attempt = tmp_path / "not-final"
+    _hand_receipt(attempt, os.getpid(), 1, state="STARTING", token=token)
+    seen: list[tuple[bool, str]] = []
+    outcomes = [launch.UNREADABLE, launch.OWNED]
+
+    def fake(receipt_file: Path, receipt: dict, token_: str, retried: bool) -> str:
+        outcome = outcomes.pop(0)
+        seen.append((retried, outcome))
+        if outcome == launch.OWNED:
+            launch.write_receipt(receipt_file, receipt)
+        return outcome
+
+    monkeypatch.setattr(launch, "_write_as_owner", fake)
+    command = [
+        "__run",
+        "--receipt",
+        str(attempt / RECEIPT),
+        "--worktree",
+        str(attempt),
+        "--token",
+        token,
+        "--",
+        *_child("pass"),
+    ]
+    assert launch.main(command) == 0
+    assert seen == [(False, launch.UNREADABLE), (True, launch.OWNED)]
+    assert launch.read_receipt(attempt / RECEIPT)["exit_code"] == 0
 
 
 def test_ownership_and_removal_survive_an_erroring_file_system(
