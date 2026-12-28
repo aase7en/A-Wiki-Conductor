@@ -759,3 +759,160 @@ Pending before implementation: formal docs publication lane and live claim owner
 - **Hard gate:** do not edit `web/sunday-family/` until the existing UX-2 frontend claim and its latest PR/CI/review/merge status are reconciled and a new non-overlapping implementation WO is accepted. Any new cross-repo execution interface requires a separate CROSS_REPO authority and SHA-set verification.
 
 Keep existing SFU26 roadmap cards, their dependency graph and approval boundaries unchanged. The proposal becomes binding only through independently accepted scoped implementation Work Orders.
+
+## 15. Master Goal V2 Amendment (Planning, 2026-12-07)
+
+**Status: PROPOSED / NON-BINDING wherever a gate in this section is still open.** Planning crosswalk only: this section grants no claim, scope, merge, release or acceptance authority, marks no product feature as accepted, and changes nothing in the sections above it. It records the owner directive of 2026-11-29 on #771 (comments 7259333832, 7259448014, 7260079834) for [WO-P1-790](../work-orders/WO-P1-790-sfu26-master-goal-v2-roadmap.md) / Issue #790. Every evidence state is as verified by read-only polls on 2026-12-07 and must be re-verified before any use.
+
+### 15.1 Scope, authority and program count
+
+PROPOSED: V2 is an additive direction for the existing SFU26 program (#744, #771), not a new program. Target: one Thai-first React/TypeScript/Vite/PWA workspace on the existing Color E-Ink design; A-Wiki-Conductor stays the sole Work Order/claim/lease/provider admission/recovery/acceptance authority; A-Wiki stays the shared knowledge; SunDayRemoteMCP executes only; Hermes is the preferred replaceable conversational harness after product acceptance and Kilo CLI is fallback only. It creates no control plane, task database, claim authority, scheduler or knowledge base. The roadmap program itself stays at 22 candidate cards, `CAND-SFU26-00` through `CAND-SFU26-21` (section 8); the 2026-11-21 SDLC Virtual Flow addendum above is not a program card, and V2 adds none.
+
+### 15.2 Work package crosswalk (WP-A to WP-L)
+
+WP labels are owner-goal groupings, not work-order IDs, and no work-order or issue number is created here. NOT_ADMITTED means the V2 remainder has no accepted work order in the sources read and needs its own admitted WO before any source mutation.
+
+| WP | Owner work package | Existing work order / issue / PR | Evidence state 2026-12-07 | V2 remainder |
+|---|---|---|---|---|
+| WP-A | P0 Hermes CLI/ACP/API adapter | #792 CoinTH/Hermes admission: A0 merged (PR #797 to `8f5e3a8`), A1 not accepted | DESIGN_ONLY; adapter acceptance not proven | NOT_ADMITTED |
+| WP-B | P0 durable continuity and replay-safe recovery | #155, #736, #738, #709/#580, #551; DEX WO-P1-250, WO-P1-259, WO-P1-260 | PARTIAL; substrate recovery shown, integrated orchestration not accepted | NOT_ADMITTED |
+| WP-C | P0 multi-harness/provider capability contract and failover | #787/PR #788 (merged, post-main CI verified); #792 A0 | PARTIAL; model enumeration only | NOT_ADMITTED |
+| WP-D | P0 Agent Studio | #771; #774/PR #776 card 04 UX-2 (OPEN) | PARTIAL; product editor and authority binding unverified | NOT_ADMITTED |
+| WP-E | P1 Project Rooms | none; nearest card is `CAND-SFU26-14`, a planning ID only | UNKNOWN | NOT_ADMITTED |
+| WP-F | P0 bounded planner/implementer/reviewer/brainstorm | #580/#709 ORCH-1: slices /1-/6 merged (PR #710, #711, #714, #715, #722, #726, #735), /7 gated on #551; #736, #738 | PARTIAL; no integrated multi-agent acceptance | NOT_ADMITTED |
+| WP-G | P0 fleet/project routing | #495, #763, #526, #551; #102 claim publication, draft PR #104 at the review gate | PARTIAL; selection/claim gates not accepted end to end | NOT_ADMITTED |
+| WP-H | P1 shared brain | existing A-Wiki integration; no work order in the sources read | PARTIAL; no cross-device retrieval proof | NOT_ADMITTED |
+| WP-I | P1 actual iPhone workspace (mandatory owner goal) | #774/PR #776 UX-2 (OPEN); #780 card 13 (blocked on PR #776); SF-WEB-3 #693 | BLOCKED; authenticated acceptance and approved transport not proven | NOT_ADMITTED |
+| WP-J | P0/P1 provider independence/exit | #767, #752, #757, #787 | PARTIAL; no verified alias/failover runtime | NOT_ADMITTED |
+| WP-K | P1 exact-action approval inbox and resource/cost benchmark | #767, #752, #780 | PARTIAL; no measured end-to-end resource/cost acceptance | NOT_ADMITTED |
+| WP-L | continuous security/recovery/release assurance | #787/PR #788 (merged, post-main CI verified); #774 separate gates | PARTIAL | NOT_ADMITTED |
+
+### 15.3 Execution waves 0-5
+
+Waves and scope are the owner's (directive, #771 comment 7259333832). States are the evidence of 2026-12-07; the exit-evidence column is PROPOSED and is not an admitted plan. No wave is complete, and no acceptance ID counts as passed on planning alone.
+
+| Wave | Scope (directive) | State 2026-12-07 | PROPOSED exit evidence |
+|---|---|---|---|
+| 0 | recover, reconcile, readiness, roadmap, claim | PARTIAL (directive status): #787/PR #788 merged with post-main CI verified; #102 claim publication and #774/PR #776 gates still open | accepted canonical claim route, #776 gates resolved, readiness re-verified |
+| 1 | synthetic read-only and isolated fixture vertical slice (ChatGPT to SundayMCP to Hermes or Kilo to GLM to authorized A-Conductor task to durable evidence to review), then existing UI; prove recovery before autonomy | NO ACCEPTED EVIDENCE | T01, T02, T07, T11, T13, T14, T16, T17, T21, T22, T23 |
+| 2 | team workspace | NO ACCEPTED EVIDENCE | T03, T04, T05, T06 |
+| 3 | distributed devices and mobile | NO ACCEPTED EVIDENCE | T08, T09, T10, T25 |
+| 4 | shared brain and provider migration | NO ACCEPTED EVIDENCE | T15, T18, T19, T20, T24 |
+| 5 | hardening and release | NO ACCEPTED EVIDENCE | T26-T32 plus G-RELEASE |
+
+Carried from the directive, unchanged: global WIP stays 3 mutable lanes + 1 independent reviewer with at most 2 workers per device initially and no concurrent mutable overlap; dispatch intent is persisted before send and binds exact execution/attempt identity, claim/lease, base SHA, scope, dependencies, model/harness/provider, budget/risk, input digest, result destination and stop condition; progress, exit, diff/test evidence and a compact handoff are preserved at milestones; no blind retry on a lost response and no takeover while an old writer may be alive; recovery-first across reconnect and context rotation; no always-on ChatGPT claim, only an existing proven authorized durable runtime or supervisor.
+
+### 15.4 Provider-exit priority
+
+| Item | State 2026-12-07 | Source |
+|---|---|---|
+| Authorized route | CoinTH GLM-5.4 execution-first route (WO-P1-792 A0); the 2026-11-29 directive had named GLM-5.3 with a Flash fast worker. Hermes is preferred only after product acceptance; Kilo CLI is fallback only | verified table; directive |
+| Paid fallback | none: no paid-model fallback and no paid calls without approval | verified table; directive |
+| Quota | owner-reported capacity and its 2026-12-15 expiry are owner-provided and unverified; live quota/terms unverified | directive |
+| Shared quota | shared provider quota is not independent across harnesses; quota exhaustion is provider-specific, not a harness escape | directive |
+| Logical aliases | engineering-main, fast-worker, deep-reasoning, creative, vision, decision-router, fallback-worker: PROPOSED; no verified alias or failover runtime exists | directive; gap census |
+| Exit priority | remap an alias to a free, batch, local or approved provider without a source rewrite: PROPOSED, not implemented; admission still goes through the existing provider-admission seams of the [requirements addendum](2026-11-17-sundayfamily-ai-edge-production-requirements.md) section 2 | directive; addendum |
+| Autonomy | no 24-hour autonomy claim; watchdog automation stays paused | verified table |
+
+### 15.5 Acceptance evidence matrix (T01-T32)
+
+Acceptance IDs and wording are the directive's (#771 comment 7259333832): all are mandatory where applicable, with no skipped-as-pass. Every row is NOT_PROVEN at 2026-12-07, and the directive gap census forbids counting any of T01-T32 as passed on a planning checkpoint alone. The nearest-track column is PROPOSED. Each ID must declare its evidence class (synthetic, local, hosted, actual-device or accepted production), and a lower class never stands in for an accepted one. With no eligible route the result is a typed blocker (directive, T20: checkpoint/abstain), never a silent provider substitution; capability-first routing decisions themselves follow the capability-first planner/adjudicator loop of [PROJECT-PLAN](../../PROJECT-PLAN.md) section 24.
+
+| ID | Acceptance (directive) | State 2026-12-07 | PROPOSED nearest track |
+|---|---|---|---|
+| T01 | ChatGPT dispatch | NOT_PROVEN | WP-B/G: #551, #102 |
+| T02 | actual Hermes CoinTH inference or Kilo fallback | NOT_PROVEN | WP-A: #792 A0 |
+| T03 | UI-Hermes conversation | NOT_PROVEN | WP-D: #774/PR #776 |
+| T04 | profiles | NOT_PROVEN | WP-D: existing Hermes profiles (census) |
+| T05 | project binding | NOT_PROVEN | WP-G: #495, #763, #526 |
+| T06 | bounded two-agent brainstorm | NOT_PROVEN | WP-F: #580/#709 |
+| T07 | authorized CLI delegation | NOT_PROVEN | WP-B: #155, WO-P1-250 |
+| T08 | Mac/Windows selection | NOT_PROVEN | WP-G: #792 |
+| T09 | independent device projects | NOT_PROVEN | WP-G |
+| T10 | wrong-folder rejection | NOT_PROVEN | WP-G: #102, #551 |
+| T11 | disconnect no duplicate | NOT_PROVEN | WP-B: #736, #738 |
+| T12 | reconnect exact ID | NOT_PROVEN | WP-B |
+| T13 | lost dispatch response recovery | NOT_PROVEN | WP-B: WO-P1-250, WO-P1-260 |
+| T14 | new-chat durable recovery | NOT_PROVEN | WP-B |
+| T15 | quota handoff | NOT_PROVEN | WP-C/J: #787 |
+| T16 | continuation preserves criteria/diff | NOT_PROVEN | WP-B |
+| T17 | old writer fencing | NOT_PROVEN | WP-B/G: #551 effect fence not accepted |
+| T18 | proxy incompatibility Kilo fallback | NOT_PROVEN | WP-C |
+| T19 | no quota evasion | NOT_PROVEN | WP-C/J |
+| T20 | all providers unavailable checkpoint/abstain | NOT_PROVEN | WP-C/J: typed blocker |
+| T21 | process/OS restart | NOT_PROVEN | WP-B: substrate recovery shown only |
+| T22 | exact cancel/harvest | NOT_PROVEN | WP-B |
+| T23 | duplicate prevention | NOT_PROVEN | WP-B |
+| T24 | cross-device shared context access/freshness | NOT_PROVEN | WP-H |
+| T25 | actual iPhone auth | NOT_PROVEN | WP-I: #774/PR #776 |
+| T26 | exact scope approval | NOT_PROVEN | WP-K: SF-WEB-4 #694 |
+| T27 | unauthorized mutation rejection | NOT_PROVEN | WP-K/L: SF-WEB-4 #694 |
+| T28 | secret redaction | NOT_PROVEN | WP-L: SFU26 card 05 |
+| T29 | measured resource/cost | NOT_PROVEN | WP-K: SFU26 card 06 |
+| T30 | regression | NOT_PROVEN | WP-L: #787/PR #788 |
+| T31 | exact-SHA CI and independent review | NOT_PROVEN | WP-L: existing review gate |
+| T32 | post-main/release verification | NOT_PROVEN | WP-L: G-RELEASE |
+
+### 15.6 Dependency and readiness gates
+
+This section grants nothing: no claim, scope, merge, release or acceptance authority. PROPOSED: V2 reuses the existing gates of section 12.1 and adds no new gate: G-OWN for every lane (repo, worktree, branch, HEAD, claim, non-overlap, global WIP), G-TRUTH before any UI reads V2 state, G-ACTION for exact-action approval (T26, T27), G-GOAL for durable recovery (T11-T17, T21-T23) and G-RELEASE for wave 5 (T31, T32). The five UX-1 decisions are already accepted per the directive (#743 via #774) and are not reopened. Bases re-pinned read-only on 2026-12-07: A-Wiki-Conductor `main` at `8f5e3a8daf27987ec3d45de6f13737ba6c349925` (15:25Z) and A-Wiki `main` at `80f3ad2fe7d526593fa940f19b8f828d2da143a1` (about 15:45Z).
+
+| Dependency gate | Evidence (dated) | State |
+|---|---|---|
+| #102 canonical claim publication | #102 comment 7486853142, 2026-12-07 15:26Z: OPEN, not accepted; claim-only draft PR #104 sits at the review gate; independent exact-head review and operator merge authorization are still needed; nothing is published to canonical `COLLAB.md` | OPEN |
+| #551 strict claim reader | #551 comment 7399741073 and later: OPEN; read-only strict claim consumption is merged (PR #734); effect fence and mutable refill are not accepted; GPT R3 framing is pending | OPEN |
+| #549 executable auto-refill | NOT DEPLOYED: PR #550 was closed unmerged and the work is deferred behind #551 (read-only PR check, 2026-12-07) | BLOCKED |
+| #580/#709 ORCH-1 | main log, 2026-12-07: slices /1-/6 merged (PR #710, #711, #714, #715, #722, #726, #735); slice /7 is gated on #551 | PARTIAL |
+| #774/PR #776 card 04 (UX-2) | OPEN at `1872dbaf9df8fc3269ef7bf1359416283c96d04b` (2026-11-29 directive; still open 2026-12-07): UX/visual/a11y findings open; a bounded backend collector/SSE child still needs admission | OPEN |
+| #780 card 13 | 2026-12-07: OPEN, blocked on PR #776 | BLOCKED |
+| #795/PR #796 liveness deriver | 2026-12-07: OPEN, parked; needs a claim-reconciliation decision | PARKED |
+| #792 CoinTH/Hermes admission | A0 merged (PR #797 to `8f5e3a8`); A1 not accepted, waits on an owner hand-over decision | PARTIAL |
+| Rust rewrite (PR #754) | parked: keep-and-optimize until an isolated pilot shows a measured advantage; a broad rewrite needs an owner ADR | PARKED |
+| Repository structure | undecided: no "SundayFamily" repository exists; nothing is created, renamed, archived or transferred before an owner decision | UNDECIDED |
+
+**Readiness**
+
+| Readiness item | Evidence (dated) | State |
+|---|---|---|
+| Provider inference (T02) | 2026-11-29 census: QUOTA_UNKNOWN, no model inference; 2026-12-07 (#790 comment 7473000579): a read-only dispatch on the authorized route is recorded, its harvest is not in the sources read | NOT_PROVEN |
+| SundayMCP transport | both OS-matched routes verified by a harmless command (#790 comment 7484249338, 2026-12-07) | VERIFIED, transport only |
+| Canonical claim route for a new lane | not established at the 2026-11-29 census (SAFE_TO_MUTATE=NO); #102 still not accepted on 2026-12-07 | NOT ESTABLISHED |
+| Branch checker vs WO-branch policy | the preflight branch check accepts only local `main` or detached hosted `main`/PR merge refs while the repository contract mandates a WO branch + PR; a policy/checker conflict to reconcile through existing authority, not a reason to bypass (#790 comment 7484249338) | UNRESOLVED |
+| Hermes oneshot | its help notes an approval bypass: do not use with enabled mutation tools or untrusted context; prove a safe supported adapter first (directive) | UNPROVEN |
+
+### 15.7 Mandatory iPhone acceptance goal
+
+The directive makes actual iPhone acceptance a mandatory owner goal: an authenticated workspace on a real iPhone with chat, stream, track, approve, cancel and resume, using only an existing approved transport (WP-I; T25 actual iPhone auth). Transport approval and device-trust approval stay separate owner decisions and are not granted here. State on 2026-12-07: BLOCKED. The existing Web/PWA shell (SF-WEB-3 #693: manifest, service worker and install prompt exist) has no proven installed, offline or browser acceptance (section 3); #774/PR #776 UX-2 is OPEN and #780 card 13 is blocked on it; no actual iPhone authenticated acceptance or approved transport is proven (directive gap census).
+
+### 15.8 Resource, cost and continuity evidence
+
+Recorded evidence is thin; the gaps are stated plainly.
+
+| Item | Recorded evidence | State 2026-12-07 |
+|---|---|---|
+| Provider capacity | owner-reported 120M tokens per 5h window, no weekly cap, expiring 2026-12-15 (directive, 2026-11-29); live quota and terms unverified | OWNER-REPORTED, UNVERIFIED |
+| Measured resource/cost | none: no measured end-to-end resource/cost acceptance (directive gap census, WP-K); T29 NOT_PROVEN; the price rows in section 10 are vendor statements, not project measurements | NOT RECORDED |
+| #551 candidate patch tests | 51 passed / 4 strict xfailed, author evidence on Windows only; the exports were unreachable from the Mac lane, so not independently rerun (verified table) | AUTHOR-ONLY |
+| Device hardware | ARM64 8 GiB / 8 CPU and x64 about 16 GiB / 4 logical CPU (directive checkpoint, 2026-11-29) | RECORDED, NOT RE-VERIFIED |
+| Recovery records | 309 and 23 records recovered on 2026-11-29; 330 and 194, all terminal, on 2026-12-07, with seven older PENDING_SCOPE read/review records protected and no replay (#790 comment 7484249338) | RECORDED |
+| Paid usage | no paid calls (directive checkpoints) and no paid-model fallback (verified table) | RECORDED |
+
+Continuity: after a lost session, recover from #790 and #771, exact remote refs and execution records, never from a chat transcript (directive). For V2 the durable anchors are this section, its work order and the issue checkpoints; every wave exit must leave progress, exit, diff/test evidence and a compact handoff (directive). Any statement not tied to the directive, the requirements addendum, this roadmap or the 2026-12-07 verified dependency table is a proposal, not a fact.
+
+### 15.9 Open owner decisions (listed, not decided)
+
+None of these is decided by this section.
+
+| ID | Decision | Why it is open (evidence) |
+|---|---|---|
+| O1 | merge authority stays with the GPT integrator/owner | standing rule; restated so V2 autonomy does not drift |
+| O-REPO | repository structure A/B/C | undecided; no "SundayFamily" repository exists, SunDayRemoteMCP is private, the MV3 extension is not a root candidate |
+| O3 | public release approval | G-RELEASE needs explicit release permission (section 12.1) |
+| O4 | Rust toolchain + CI job | PR #754 parked; a broad rewrite needs an owner ADR |
+| O7 | Windows SundayMCP/RDC surface for the executor | listed open in the 2026-12-07 brief; no further evidence in the sources read |
+| O8 | orchestrator permission profile | listed open in the 2026-12-07 brief; no further evidence in the sources read |
+| O9 | PR #796 claim reconciliation | #795/PR #796 liveness deriver is parked |
+| O10 | hand WO792 A1 to this goal | #792 A1 not accepted |
+| O11 | admit the SFU26 backend collector/SSE child | still needs admission under #774/PR #776 |
+| O12 | keep the wake automation paused | no 24-hour autonomy claim |
+| O13 | approve pStack vendoring in A-Wiki | listed open in the 2026-12-07 brief; no further evidence in the sources read |
